@@ -39,7 +39,7 @@
     "url": "git+https://github.com/Nivethan1/hushout.git"
   },
   "devDependencies": {
-    "@types/node": "^22.20.7",
+    "@types/node": "^26.6.11",
     "typescript": "^7.0.2"
   }
 }
