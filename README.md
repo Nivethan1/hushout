@@ -1,282 +1,308 @@
 # hushout
 
-**Redact secrets from AI coding-agent tool output before the model sees them.**
+**Keep your secrets out of AI coding conversations.**
 
-Coding agents run commands like `env`, `cat .env.local`, `npm config ls` or `docker inspect`, and the output (often containing live
-API keys) goes straight into the model's context and the session transcript. Blocking risky commands up front can't cover every case:
-secrets show up in stack traces, logs, test output and config dumps.
+[![npm](https://img.shields.io/npm/v/hushout)](https://www.npmjs.com/package/hushout)
+[![CI](https://github.com/Nivethan1/hushout/actions/workflows/ci.yml/badge.svg)](https://github.com/Nivethan1/hushout/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-hushout is a [Claude Code](https://code.claude.com/docs/en/hooks) **PostToolUse hook** that rewrites tool output *after* the tool runs
-and *before* the model reads it.
+hushout is a free, open-source security plugin for [Claude Code](https://code.claude.com/docs/en/hooks). It helps keep API keys,
+passwords and access tokens out of the conversation with the model.
 
-> **Important limitation:** Claude Code only lets hooks replace the output of tool calls that **succeed**. If a command fails (e.g. a
-> Bash command exits non-zero), its output reaches the model unredacted, and by default hushout can only warn. An
-> [experimental option](#failed-commands-experimental-option) closes this gap for commands that read `.env` files and other secret
-> sources, at the cost of approval prompts. See [Verified behaviour](#verified-behaviour).
+- It **redacts recognised secrets** from tool output (commands, file reads, searches, MCP tools) before Claude sees them.
+- It **blocks prompts** that contain a secret or attach a secret file such as `@.env`.
+- It **asks before Claude writes** redaction markers back into your files.
 
-```
-$ cat .env.local                      what the model sees
-STRIPE_WEBHOOK_SECRET=whsec_9f…   →   STRIPE_WEBHOOK_SECRET=[REDACTED:env:STRIPE_WEBHOOK_SECRET]
-DATABASE_URL=postgres://app:hunt…  →   DATABASE_URL=postgres://app:[REDACTED:url-password]@db.internal/app
-GITHUB_TOKEN=ghp_…                 →   GITHUB_TOKEN=[REDACTED:github-token]
-```
+Everything runs locally. There are no network requests and no telemetry. hushout is an extra layer of protection that reduces
+accidental exposure; it doesn't replace proper credential management (see [Limitations](#limitations)).
 
-## How it finds secrets
+![Without hushout, Claude sees the .env values; with hushout, secrets become REDACTED markers while ordinary settings stay readable](docs/assets/demo.svg)
 
-1. **Exact values you actually have.** It reads the `.env*` files in the working directory and its parents (`.env.example` and other
-   templates are skipped), `~/.npmrc` auth tokens, `~/.pypirc` passwords, and secret-named environment variables. Any of those values
-   is redacted wherever it appears in successful tool output, even custom tokens with no recognisable format.
-   Their **JSON-escaped**, **URL-encoded** and **base64/base64url** forms are redacted too (base64 only for values of 8+ characters, so
-   short strings can't match by chance). Other encodings (hex, base64 of a value combined with other text) are not covered.
-2. **Known credential formats:** PEM and PGP private keys (including a key cut off before its END line, e.g. `head -5 id_rsa`),
-   Anthropic, OpenAI, GitHub, GitLab, AWS, Stripe, Slack, Google, npm, Supabase secret keys, JWTs,
-   passwords in connection URLs, HTTP Basic credentials (`Authorization: Basic …`) and Docker `config.json` `auth` values (only when
-   they decode to `user:password`), and `*_SECRET=`/`*_TOKEN=`-style assignments.
+## Quick start
 
-Values that are public by name (`*_PUBLISHABLE_KEY`, `*_URL`, `*_HOST`, …) and ordinary config (`NODE_ENV=production`, ports, paths) are
-left alone. The test suite includes false-positive cases found by running hushout on real transcripts.
-
-The model is also told (via `additionalContext`) that the markers are intentional, that it should refer to the values by variable name,
-and that it must not write the markers back into files.
-
-**Write-back guard.** The model only ever sees `[REDACTED:…]`, so if it rewrote a `.env` file with the Write tool, the real secrets in that
-file would be replaced by marker text. A `PreToolUse` hook on Write, Edit, MultiEdit and NotebookEdit checks whether a change would *add*
-markers to a file; if so, Claude Code asks you before writing. Markers already in the file (docs, tests) don't trigger it.
-
-**Prompts and `@`-attached files.** Tool hooks can't see what *you* send. A file attached with `@` (e.g. `@.env`) is added to the
-conversation without any tool call, so before 0.4.0 its secrets reached the model unredacted. A `UserPromptSubmit` hook now
-**blocks** a prompt that attaches a secret file (`.env*` except templates, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`,
-`~/.aws/credentials`, `~/.docker/config.json`, SSH private keys, `*.pem`/`*.key`…) or that contains a known secret value or format.
-The message tells you why and what to do instead (for a file: ask Claude to *read* it, so its output is redacted). Claude Code only
-lets this hook block or add context, not edit your prompt. A blocked prompt is never sent to the model (verified: zero model turns),
-but Claude Code may still keep it in local files such as the session transcript. Set `HUSHOUT_PROMPT_SCAN=warn` or `off` to change
-this (see [Configuration](#configuration)).
-
-## Install
-
-Requires Node.js 22+ (on your `PATH`) and Claude Code.
-
-**As a Claude Code plugin** (tested on Claude Code 2.1.339):
+Requires [Node.js](https://nodejs.org) 22+ on your `PATH`, and Claude Code. Works on Windows, macOS and Linux.
 
 ```sh
 claude plugin marketplace add Nivethan1/hushout#stable
-claude plugin install hushout@hushout             # add --scope local to try it in one project first
+claude plugin install hushout@hushout        # add --scope local to try it in one project first
 ```
 
-`#stable` follows released versions only: the `stable` branch moves to a release after its CI, security checks and npm publish
-have passed. Without `#stable` you follow `main`, which can contain unreleased changes.
+Restart Claude Code, then check it:
 
-The plugin runs the compiled hook from this repository (`dist/src`, checked in CI against the source). It makes no network calls.
+```sh
+npx hushout doctor
+```
 
-**Or from npm:**
+`doctor` finds hushout in your settings, runs the real hook on a fake token, and lists the *names* (never the values) of the secrets
+it knows in the current folder. To try it without touching a real project, follow the 10-minute
+[safe walkthrough](docs/try-it.md), which uses fake credentials.
+
+<details>
+<summary>Other install options, updating and uninstalling</summary>
+
+**From npm** (adds hooks to a settings file instead of using the plugin system):
 
 ```sh
 npm install -g hushout
-hushout install            # adds the hook to ~/.claude/settings.json (all projects)
-# or: hushout install --project   (.claude/settings.json, shared with your team)
-#     hushout install --local     (.claude/settings.local.json, just you, this project)
+hushout install              # ~/.claude/settings.json (all projects)
+hushout install --project    # .claude/settings.json (shared with your team)
+hushout install --local      # .claude/settings.local.json (just you, this project)
 ```
 
-It registers four hooks: `PostToolUse` (redacts), `PostToolUseFailure` (warns, see below), `PreToolUse` on file-writing tools (the
-write-back guard) and `UserPromptSubmit` (prompt and `@`-file check). `install` is idempotent, keeps all your other settings and hooks, refuses to touch a settings file that isn't valid
-JSON, and saves a one-time `settings.json.hushout-backup`. Running it again after an upgrade adds any new hooks.
+`install` is idempotent. It keeps your other settings and hooks, refuses to touch a settings file that isn't valid JSON, rejects
+unknown options without changing anything, and saves a one-time `settings.json.hushout-backup`.
 
-New to hushout? [Try it safely in 10 minutes](docs/try-it.md) with a throwaway project and fake credentials.
+**Update:** run `claude plugin marketplace update hushout`, then `claude plugin update hushout@hushout`, then restart. With npm, use
+`npm install -g hushout@latest`, then run `hushout install` again.
 
-**Check that it works** (any install method; on Windows, macOS and Linux):
+**Uninstall:** `claude plugin uninstall hushout@hushout` (add the same `--scope`), or `hushout uninstall` (same flags as install).
+**Turn it off for a while:** `claude plugin disable hushout@hushout`.
 
-```sh
-hushout doctor        # or: npx hushout doctor
-```
+`#stable` follows released versions only: the `stable` branch moves to a release after its CI, security checks and npm publish
+have passed. Without `#stable` you follow `main`, which can contain unreleased changes.
+</details>
 
-It finds hushout in your Claude Code settings (hooks or the enabled plugin), flags stale paths left by a Node upgrade and
-`disableAllHooks`, runs the real hook on a fake token to confirm it gets redacted, and lists the *names* of the secret values it
-knows in the current directory. It never prints a value. Restart Claude Code after installing, or open `/hooks` to see the entries.
+## What it protects, and what it doesn't
 
-Remove it with `hushout uninstall` (same flags), or `claude plugin uninstall hushout@hushout` (add the same `--scope`) for the plugin.
+| Situation | Protected? |
+|---|---|
+| A command, file read, search, subagent or MCP tool **succeeds** and its output contains a secret | **Yes:** the secret is redacted before Claude sees it |
+| Your prompt contains a recognised secret, or attaches a secret file with `@` | **Yes:** the prompt is blocked before it's sent |
+| Claude tries to write `[REDACTED:…]` markers into a file | **Yes:** Claude Code asks you first |
+| A command **fails** (non-zero exit) and prints a secret | **No** by default: hushout can only warn ([why](#failed-commands)); an [experimental option](#failed-commands) covers commands that read secret sources |
+| A secret in a format hushout doesn't know, which you never stored in a `.env` file or the environment | **No** |
+| Data that Claude Code itself records (its telemetry, a local copy of a blocked prompt) | **No** |
 
-## Example use cases
+Full list: [Limitations](#limitations).
 
-hushout has no prompts of its own; it works on whatever Claude does. Typical sessions where it matters:
+## How it works
 
-1. **"Why is my app failing to connect to the database?"** Claude runs `cat .env` or `printenv`. It sees
-   `DATABASE_URL=postgres://app:[REDACTED:url-password]@…` and can still spot a wrong host or port, without the password entering the
-   conversation or transcript.
-2. **"Debug this failing Stripe webhook test."** The test prints the request headers and config, including the webhook secret. Claude
-   sees `[REDACTED:env:STRIPE_WEBHOOK_SECRET]` and refers to the variable by name.
-3. **"Check my npm publish setup."** Claude reads `~/.npmrc` or runs `npm config ls`. The auth token is replaced, the registry and
-   scope settings stay readable.
-4. **"Summarise what this MCP tool / web page returned."** MCP and WebFetch results go through the same redaction (see
-   "Verified behaviour").
+Claude Code runs hushout as [hooks](https://code.claude.com/docs/en/hooks), at four points:
+
+| Hook | What hushout does |
+|---|---|
+| `PostToolUse` | Rewrites successful tool output, replacing each secret with a marker such as `[REDACTED:env:STRIPE_SECRET_KEY]`, and tells Claude the markers are intentional |
+| `PostToolUseFailure` | Can't change a failed tool's output, so it warns Claude not to repeat any secret it saw |
+| `PreToolUse` (Write, Edit, MultiEdit, NotebookEdit) | **Write-back guard:** Claude only ever sees markers, so a rewrite of `.env` could replace your real secrets with marker text. If a change would *add* markers to a file, Claude Code asks you first |
+| `UserPromptSubmit` | **Prompt check:** files attached with `@` skip tool hooks entirely, so a prompt that attaches a secret file or contains a recognised secret is blocked, with an explanation |
+
+If nothing matches, hushout prints nothing and Claude Code uses the original output unchanged. A typical hook call takes about
+80 ms, mostly Node start-up. Details: [architecture](docs/architecture.md), [threat model](docs/threat-model.md),
+[benchmarks](docs/benchmarks.md).
+
+## What it recognises
+
+1. **Exact values you actually have.** It reads the `.env*` files in the working directory and its parents (templates like
+   `.env.example` are skipped), auth tokens in `~/.npmrc`, passwords in `~/.pypirc`, and secret-named environment variables. Those
+   values are redacted wherever they appear, even custom tokens with no recognisable format. Their **JSON-escaped**, **URL-encoded**
+   and **base64/base64url** forms are covered too; base64 only for values of 8+ characters, so short strings can't match by chance.
+2. **Known credential formats:**
+   - private keys: PEM and PGP, including a key cut off before its END line (e.g. `head -5 id_rsa`);
+   - API keys and tokens from Anthropic, OpenAI, GitHub, GitLab, AWS, Stripe, Slack, Google and npm, plus Supabase secret keys and JWTs;
+   - passwords in connection URLs, and HTTP Basic credentials (`Authorization: Basic …`);
+   - Docker `config.json` `auth` values, only when they decode to `user:password`;
+   - `*_SECRET=` and `*_TOKEN=`-style assignments.
+
+Values that are public by name (`*_PUBLISHABLE_KEY`, `*_URL`, `*_HOST`, …) and ordinary configuration (`NODE_ENV=production`, ports,
+paths) are left alone. The test suite includes false-positive cases found by running hushout on real transcripts. Missing a format?
+[Adding one](docs/adding-a-rule.md) is a good first contribution.
+
+## Examples
+
+hushout has no prompts of its own; it works on whatever Claude does.
+
+1. **"Why can't my app connect to the database?"** Claude runs `cat .env` and sees
+   `DATABASE_URL=postgres://app:[REDACTED:url-password]@db/app`. It can still spot a wrong host or port.
+2. **"Debug this failing Stripe webhook test."** The test prints its config, webhook secret included. Claude sees a marker and refers to
+   the variable by name.
+3. **"Check my npm publish setup."** Claude reads `~/.npmrc`. The auth token is replaced; registry and scope settings stay readable.
+4. **"What's in @.env ?"** The prompt is blocked, and hushout suggests asking Claude to *read* the file instead, so its output gets redacted.
 
 ## Configuration
 
-hushout is configured with a few settings, set like any environment variable or, more conveniently, in the `env` block of a Claude
-Code settings file (`~/.claude/settings.json` for all projects, `.claude/settings.local.json` for one), e.g.
-`{ "env": { "HUSHOUT_PROMPT_SCAN": "warn" } }`. `hushout doctor` prints the effective values for the current directory.
+Settings are environment variables. Usually you put them in the `env` block of a Claude Code settings file
+(`~/.claude/settings.json` for all projects, `.claude/settings.local.json` for one), e.g. `{ "env": { "HUSHOUT_PROMPT_SCAN": "warn" } }`.
+`hushout doctor` prints the effective values for the current folder.
 
 | Setting | Values | Default |
 |---|---|---|
-| `HUSHOUT_PROMPT_SCAN` | `block`: stop prompts with a secret or an `@`-attached secret file · `warn`: send them, tell the model not to repeat the values · `off` | `block` |
-| `HUSHOUT_WRAP_SECRET_COMMANDS` | `1`: experimental [failed-command protection](#failed-commands-experimental-option). Set by `hushout install --wrap-secret-commands`, which also adds the Bash hook it needs | off |
+| `HUSHOUT_PROMPT_SCAN` | `block`: stop prompts that contain a secret or an `@`-attached secret file · `warn`: send them, and tell Claude not to repeat the values · `off` | `block` |
+| `HUSHOUT_WRAP_SECRET_COMMANDS` | `1`: [experimental failed-command protection](#failed-commands). Set by `hushout install --wrap-secret-commands`, which also adds the Bash hook it needs | off |
 | `HUSHOUT_FAIL_OPEN` | `1`: if redaction itself errors, pass the original output through instead of withholding it | off |
 
-Extra patterns and an ignore list are planned ([#12](https://github.com/Nivethan1/hushout/issues/12)).
+Custom patterns and an ignore list are planned ([#12](https://github.com/Nivethan1/hushout/issues/12)).
 
-## Other commands
+## Commands
 
 ```sh
-hushout doctor         # check installation and run a self-test (see Install)
-hushout scan [dir]     # read-only: count secrets ALREADY stored in transcripts (default ~/.claude/projects)
-                       # prints rule names and counts per file, never the values; exits 1 if any are found
+hushout doctor                    # check the installation and run a self-test
+hushout scan [dir]                # read-only: count secrets ALREADY stored in transcripts (default ~/.claude/projects)
+                                  #   prints rule names and counts per file, never values; exits 1 if any are found
 some-command | hushout redact     # filter any text through the same rules
+hushout install | uninstall       # npm installs only, see Quick start
 ```
 
-If `scan` finds anything, **rotate those credentials.** The transcript is only a local copy; the values were already sent to the model provider.
+If `scan` finds anything, **rotate those credentials.** The transcript is only a local copy; the values were already sent to the
+model provider.
 
-## Verified behaviour
+## Tested behaviour
 
-Measured with `scripts/live-canary.mjs`: real headless Claude Code 2.1.337 sessions on Windows, a random fake canary in `.env` and
-`notes.txt`, and a check of both Claude's reply and **every** transcript file written during the run.
+| | |
+|---|---|
+| Automated tests | 348 tests on Windows, macOS and Linux, Node 22, 24 and 26 ([CI](https://github.com/Nivethan1/hushout/actions/workflows/ci.yml)) |
+| Live Claude Code sessions | Claude Code 2.1.337 and 2.1.339, **Windows only** so far; macOS and Linux [test reports](docs/try-it.md) are welcome |
+| Performance | about 80–100 ms per hook call including Node start-up; linear in output size, including crafted worst-case input ([benchmarks](docs/benchmarks.md)) |
+| Releases | built and published by GitHub Actions with signed npm [provenance](https://docs.npmjs.com/generating-provenance-statements) |
 
-| Scenario | Model saw secret? | Stored in transcript? |
+Results of live sessions (`scripts/live-canary.mjs`: a random fake secret in `.env` and `notes.txt`, then a check of Claude's reply
+and **every** transcript file written during the run):
+
+| Scenario | Model saw the secret? | Stored in transcript? |
 |---|---|---|
 | Bash command succeeds (`cat notes.txt`) | No, redacted | No |
-| Read tool | No, redacted | No |
-| Grep tool (content mode) | No, redacted | No |
-| Subagent runs the Bash command | No, redacted | No |
+| Read tool, Grep tool (content mode), a subagent's Bash command | No, redacted | No |
 | MCP tool returns the secret (local stdio test server) | No, redacted | No |
-| WebFetch of a page containing the secret | No, redacted (see note below) | No |
-| **Bash command exits non-zero** (`cat notes.txt; exit 3`) | **Yes.** hushout adds a warning, and in the test Claude did not repeat the value and advised rotation | **Yes** |
+| WebFetch of a page containing the secret | No, redacted (see note) | No |
+| Prompt attaches `@.env`, or contains a pasted token | No, the prompt is blocked (zero model turns) | A copy remains in Claude Code's local session file |
+| **Bash command exits non-zero** (`cat notes.txt; exit 3`) | **Yes.** hushout adds a warning; in the test Claude didn't repeat the value | **Yes** |
 | **Hook exceeds its timeout** | **Yes**, Claude Code discards a timed-out hook's output | **Yes** |
-| Hook timeout with `"onFailure": "block"` set manually | Claude reported the result as blocked | **Yes** |
 | Asked to rewrite `.env` after reading it redacted | No; Claude declined and the real value stayed in `.env` | No |
-| A Write that would add a `[REDACTED:…]` marker (write-back guard) | No; the write was stopped for approval (headless sessions treat it as denied) | No |
+| A Write that would add a marker (write-back guard) | No; the write was stopped for approval (headless sessions treat it as denied) | No |
 
-**WebFetch note:** Claude Code processes a fetched page with a model *before* the tool result exists, so hushout redacts what
-WebFetch returns, not what that internal step saw. Don't fetch pages that contain your secrets.
+**WebFetch note:** Claude Code processes a fetched page with a model *before* the tool result exists. hushout redacts what WebFetch
+returns, not what that internal step saw, so don't fetch pages that contain your secrets.
 
-Why failures can't be redacted: per the [hooks docs](https://code.claude.com/docs/en/hooks), `updatedToolOutput` exists only on
-`PostToolUse`. The `PostToolUseFailure` event can only add context. hushout installs a 30 s timeout; a typical run takes about 80 ms,
-mostly Node start-up, and redaction time grows linearly with output size, including for crafted worst-case input
-([benchmarks](docs/benchmarks.md)). The write-back guard's "ask" decision was verified in headless sessions (auto and default
-permission modes) from Claude Code's debug log. In one interactive run the write was rejected at a prompt, but its wording wasn't
-recorded, so the interactive prompt itself is not yet independently confirmed.
+The write-back guard's approval prompt was verified in headless sessions from Claude Code's debug log. In one interactive run the
+write was rejected at a prompt, but its wording wasn't recorded, so the interactive prompt isn't independently confirmed yet.
 
-### Failed commands: experimental option
+## Failed commands
+
+Per the [hooks docs](https://code.claude.com/docs/en/hooks), only `PostToolUse` can replace a tool's output, and it runs only for
+calls that **succeed**. When a command fails, `PostToolUseFailure` can only add context, so hushout warns Claude not to repeat what it saw.
+
+**Experimental option** (off by default):
 
 ```sh
 hushout install --wrap-secret-commands        # npm install; add --local or --project like any install
 ```
 
-A `PreToolUse` hook rewrites **only** Bash commands that mention a secret source (`.env*` files, `printenv`/`env`/`set` dumps,
-`~/.npmrc`, `~/.pypirc`, `~/.netrc`, `~/.aws/credentials`, `~/.docker/config.json`, `docker inspect`, or `$NAME` of a secret hushout
-knows) into a subshell that always succeeds and reports the real exit status as text:
+This adds a `PreToolUse` hook. It rewrites **only** Bash commands that mention a secret source:
+- `.env*` files;
+- `printenv`, `env` and `set` dumps;
+- `~/.npmrc`, `~/.pypirc`, `~/.netrc`, `~/.aws/credentials` and `~/.docker/config.json`;
+- `docker inspect`;
+- `$NAME`, where `NAME` is a secret hushout knows.
+
+Each such command runs in a subshell that always succeeds and reports the real exit status as text, so its output goes through normal redaction:
 
 ```
 cat .env; exit 1   →   ( cat .env; exit 1 ) || echo "[hushout: command failed with exit status $?]"
 ```
 
-The output then goes through normal redaction. Verified live on Claude Code 2.1.339 (Windows): the value never reached the model or
-the transcript, and Claude still reported the failure. Trade-offs, which is why it's off by default:
+Verified live on Claude Code 2.1.339 (Windows): the value never reached the model or the transcript, and Claude still reported the
+failure. The trade-offs, which are why it's off by default:
+- **More approval prompts.** Claude Code re-checks permissions on the rewritten command and can't analyse it, so allow rules like
+  `Bash(cat:*)` stop matching those commands. Headless sessions refuse them.
+- **State doesn't carry over.** `cd` and `export` inside a wrapped command don't affect later commands, and Claude Code records exit
+  status 0 (the real status is in the output).
+- **Some commands are never wrapped:** multi-line commands, heredocs, comments and background jobs. Other shells, such as the
+  PowerShell tool, aren't covered.
+- **The plugin doesn't turn it on,** because it would add hook start-up time to every Bash call. You can still run the command
+  above alongside the plugin.
 
-- Claude Code re-checks permissions on the **rewritten** command and can't analyse it, so allow rules like `Bash(cat:*)` no longer
-  match those commands: expect an approval prompt (headless sessions refuse them).
-- `cd`/`export` inside a wrapped command don't carry over to later commands, and Claude Code records exit status 0 (the real
-  status is in the output).
-- Multi-line commands, heredocs, comments and background jobs are never wrapped, and other shells (e.g. the PowerShell tool) aren't
-  covered. A failing command that doesn't mention a secret source is still only warned about.
-- The plugin doesn't enable this (it would add hook start-up to every Bash call for everyone). If you use the plugin, you can still run
-  the command above: the extra hooks duplicate the plugin's and are harmless, or switch to the npm install.
+## Limitations
 
-`hushout doctor` shows whether the option is on.
+hushout reduces accidental exposure. It is defence-in-depth, not a sandbox, and it doesn't make it safe to keep live production
+credentials where an agent can read them.
+
+- **Failed tool calls are not redacted**, except Bash commands covered by the [experimental option](#failed-commands). Pair hushout
+  with deny rules that keep the agent away from secret files, e.g. Claude Code `permissions.deny` entries for `Read(./.env*)` and
+  `Bash(cat .env*)`. Read rules don't cover Bash, and no Bash rule can list every way to print a file. For sandboxed Bash, Claude
+  Code's `sandbox.credentials` settings can deny or mask credentials.
+- **It doesn't stop the tool from running.** A command that sends a secret over the network has already done so.
+- **Telemetry still sees the original.** Per the Claude Code docs, `updatedToolOutput` "only changes what Claude sees". OpenTelemetry
+  spans and analytics capture the original output.
+- **Transformed secrets** (hex, split across lines, partially printed, base64 of a value mixed with other text) are missed unless
+  they match a pattern.
+- **Prompts are checked, not cleaned.** A secret hushout doesn't recognise goes through. A blocked prompt may remain in Claude
+  Code's local files, and pasted images aren't checked.
+- **Secrets you never stored in `.env*` or the environment** are only caught if they match a known format.
+- **Hook timeouts:** if hushout takes longer than 30 s (far beyond its measured speed), Claude Code skips it and the original output
+  goes through.
+- **Version- and platform-dependent:** hooks are a Claude Code feature that can change between versions. Re-run
+  `node scripts/live-canary.mjs` (from a clone) after upgrades.
+- **Failure mode is closed:** if redaction throws, the tool output is withheld from the model (see `HUSHOUT_FAIL_OPEN`).
 
 ## Privacy
 
-hushout runs entirely on your machine. It makes **no network requests**, has no telemetry and no runtime dependencies, and the plugin
-declares no network hosts. It reads local secret sources (listed above) only to recognise their values, keeps them in memory for the
-duration of one hook call, and never writes, logs or prints them; its reports contain rule names and counts only.
+hushout runs entirely on your machine. It makes **no network requests**, has no telemetry and no runtime dependencies, and the
+plugin declares no network hosts. It reads the local secret sources listed above only to recognise their values. It keeps them in
+memory for the duration of one hook call, and never writes, logs or prints them. Its reports contain rule names and counts only.
 
-## What it does *not* do
+## Troubleshooting
 
-hushout reduces accidental exposure. It is defence-in-depth, not a sandbox, and it does not make it safe to keep live production
-credentials where an agent can read them. Know its limits:
-
-- **Failed tool calls are not redacted** (see the table), except Bash commands covered by the
-  [experimental option](#failed-commands-experimental-option). Pair hushout with deny rules that keep the agent away from secret files in the
-  first place, e.g. Claude Code `permissions.deny` entries for `Read(./.env*)` and `Bash(cat .env*)` (Read rules don't cover Bash, and no
-  Bash rule can list every way to print a file). For sandboxed Bash, Claude Code's `sandbox.credentials` settings can deny or mask
-  credentials.
-- **It doesn't stop the tool from running.** A command that sends a secret over the network has already done so.
-- **Telemetry still sees the original.** Per the Claude Code docs, `updatedToolOutput` "only changes what Claude sees". OpenTelemetry spans
-  and analytics capture the original output.
-- **Transformed secrets** (hex, split across lines, partially printed, base64 of a value mixed with other text) are not detected unless
-  they match a pattern. Exact known values are matched as-is and in the encodings listed above.
-- **Prompts are checked, not cleaned.** A prompt with a recognised secret or an `@`-attached secret file is blocked. A secret hushout
-  doesn't recognise goes through, and a blocked prompt may remain in Claude Code's local files. Pasted images aren't checked.
-- **Secrets you never stored in `.env*` or the environment** are only caught if they match a known format.
-- **Version- and platform-dependent:** live sessions were run on Claude Code 2.1.337 and 2.1.339, **on Windows only**. The test
-  suite runs on Windows, macOS and Linux, but nobody has yet run a live session on macOS or Linux; please
-  [send a test report](docs/try-it.md) if you do. Re-run `node scripts/live-canary.mjs` (from a clone) after upgrades.
-- **Failure mode is closed:** if redaction throws, the tool output is withheld from the model. Set `HUSHOUT_FAIL_OPEN=1` to pass the
-  original output through instead.
-
-## How it works
-
-Claude Code sends each completed tool call to the hook as JSON on stdin. hushout walks the `tool_response` (Bash returns
-`{stdout, stderr, interrupted, isImage}`; MCP tools return content blocks) and redacts every string while keeping the shape intact. Image
-data is left alone. If nothing matched, it prints nothing and Claude Code uses the original output unchanged. If something matched, it returns:
-
-```json
-{ "hookSpecificOutput": { "hookEventName": "PostToolUse", "updatedToolOutput": { "stdout": "…[REDACTED:github-token]…", "stderr": "", "interrupted": false, "isImage": false }, "additionalContext": "hushout redacted …" } }
-```
-
-Typical latency is about 80 ms including Node start-up. No network access, no runtime dependencies, no telemetry.
-More detail: [architecture](docs/architecture.md), [threat model](docs/threat-model.md), [benchmarks](docs/benchmarks.md).
+- **Start with `npx hushout doctor`.** It reports missing or disabled installs, stale hook paths after a Node upgrade,
+  `disableAllHooks`, and settings files that override each other, with the fix for each.
+- **Nothing is redacted:** restart Claude Code after installing or updating, and check `/hooks` lists hushout's four hooks.
+- **A prompt was blocked unexpectedly:** the message names the reason (a file or a rule name, never the value). Rephrase it to refer
+  to the secret by name, or set `HUSHOUT_PROMPT_SCAN=warn`.
+- Still stuck? [Open an issue](https://github.com/Nivethan1/hushout/issues/new/choose) with the `doctor` output; it never contains
+  secret values. A fuller FAQ is [planned](https://github.com/Nivethan1/hushout/issues/15).
 
 ## Other coding agents
 
 | Agent | Status |
 |---|---|
-| Claude Code | **Supported** (this project) |
-| GitHub Copilot CLI | Planned ([#18](https://github.com/Nivethan1/hushout/issues/18)): its `postToolUse` hook can replace a successful tool's result; failed commands have the same gap as Claude Code |
-| OpenAI Codex CLI, Gemini CLI | Not yet: their hooks can only *block* a result and show a reason, not replace it with redacted output |
+| Claude Code | **Supported** |
+| GitHub Copilot CLI | Planned ([#18](https://github.com/Nivethan1/hushout/issues/18)): its `postToolUse` hook can replace a successful tool's result |
+| OpenAI Codex CLI, Gemini CLI | Not yet: their hooks can only *block* a result, not replace it with redacted output |
 | Cursor | Not yet: output replacement is documented for MCP tools only |
 
 Based on each agent's official hook documentation as of 2026-12-07. Tracking: [#17](https://github.com/Nivethan1/hushout/issues/17).
 
-## Roadmap
+## Help test hushout
 
-Where hushout is heading and what v1.0 requires: [docs/roadmap.md](docs/roadmap.md).
+The most useful contribution right now needs no code: **run the [10-minute walkthrough](docs/try-it.md) on macOS or Linux** and
+[send a test report](https://github.com/Nivethan1/hushout/issues/new/choose). Live sessions have only been verified on Windows so far.
 
 ## Contributing
 
 Contributions are welcome, including first ones. Setup takes about two minutes and needs no Claude account:
 
 ```sh
+git clone https://github.com/Nivethan1/hushout && cd hushout
 npm install
 npm test        # builds, then runs the node:test suite
 ```
 
-- **Start here:** issues labelled [`good first issue`](https://github.com/Nivethan1/hushout/labels/good%20first%20issue). Each says
-  which files to change and what "done" means. Comment on one to claim it.
+- **Start here:** issues labelled [`good first issue`](https://github.com/Nivethan1/hushout/labels/good%20first%20issue). Each one
+  says which files to change and what "done" means. Comment on one to claim it.
 - **Adding a credential format** is one regex plus tests: [docs/adding-a-rule.md](docs/adding-a-rule.md).
-- Found a secret that slipped through? Report it [privately](https://github.com/Nivethan1/hushout/security/advisories/new).
+- [CONTRIBUTING.md](CONTRIBUTING.md) has the file map, CI details and the AI-assisted contribution policy.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the file map, CI and the AI-assisted contribution policy.
+## Roadmap
+
+What's next and what v1.0 requires: [docs/roadmap.md](docs/roadmap.md). The current release is pre-1.0. It's stable in daily use, but
+it's still waiting on independent testing on macOS and Linux.
+
+## Security
+
+Found a secret that slipped through, or a way to bypass hushout? Please report it
+[privately](https://github.com/Nivethan1/hushout/security/advisories/new). See [SECURITY.md](SECURITY.md).
 
 ## Related projects
 
-- [claude-secret-mask](https://github.com/ejklock/claude-secret-mask): the closest alternative, also a PostToolUse redaction plugin that
-  learns values from `.env` files and the environment (Read, Bash and Grep).
+- [claude-secret-mask](https://github.com/ejklock/claude-secret-mask): the closest alternative. Also a PostToolUse redaction plugin
+  that learns values from `.env` files and the environment (Read, Bash and Grep).
 - [GitGuardian ggshield](https://docs.gitguardian.com/ggshield-docs/integrations/ai-coding-tools/secret-scanning-for-ai-coding-tools):
-  500+ detectors; scans prompts, tool calls and output and *blocks* rather than redacts. Needs a GitGuardian account.
-- [agent-redact](https://github.com/TonyDuongg/agent-redact): blocks secret-bearing prompts and file reads (PreToolUse) and offers redacted
-  reads over MCP. It complements hushout, which rewrites output after the tool runs.
+  500+ detectors. It scans prompts, tool calls and output, and *blocks* rather than redacts. Needs a GitGuardian account.
+- [agent-redact](https://github.com/TonyDuongg/agent-redact): blocks secret-bearing prompts and file reads, and offers redacted
+  reads over MCP.
 - [cc-safety-net](https://github.com/kenryu42/cc-safety-net): blocks dangerous commands and secret-file access before they run.
-- [Prismor](https://github.com/PrismorSec/prismor): a self-hosted runtime control plane for AI agents. Its "Sweep and Cloak" feature keeps
-  real secret values in a vault, gives the agent placeholders, and scrubs values out of command output. It's broader than hushout. Choose
-  hushout if you want a single zero-dependency hook that works with your existing `.env` files and changes nothing else.
+- [Prismor](https://github.com/PrismorSec/prismor): a self-hosted runtime control plane for AI agents that keeps real secret values
+  in a vault and gives the agent placeholders. It's broader than hushout.
+
+Choose hushout if you want a single zero-dependency plugin that works with your existing `.env` files and changes nothing else.
 
 ## Licence
 

@@ -1,7 +1,7 @@
 {
   "name": "hushout",
   "version": "0.4.1",
-  "description": "Redact secrets from AI coding-agent tool output before the model sees it. A Claude Code PostToolUse hook with exact .env value matching.",
+  "description": "Keep your secrets out of AI coding conversations: a Claude Code plugin that redacts recognised credentials from tool output and blocks prompts that leak them. Local-only, zero dependencies.",
   "license": "MIT",
   "author": "Nivethan Karalasingam",
   "type": "module",
@@ -35,7 +35,12 @@
     "llm",
     "claude-code-plugin",
     "secret-scanning",
-    "mcp"
+    "mcp",
+    "ai-security",
+    "secret-redaction",
+    "credential-protection",
+    "privacy",
+    "devsecops"
   ],
   "repository": {
     "type": "git",
