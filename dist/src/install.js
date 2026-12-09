@@ -4,11 +4,33 @@
  * and writes a one-time backup next to the file.
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 /** Setting that turns on the experimental Bash wrapping (src/wrap.ts). */
 export const WRAP_ENV = 'HUSHOUT_WRAP_SECRET_COMMANDS';
 export const MARKER = 'hushout';
-const isOurs = (h) => typeof h.command === 'string' && h.command.includes(MARKER) && / hook\b/.test(h.command);
+/**
+ * Is this hook command one that `hushout install` wrote? It runs a hushout cli.js with the `hook` subcommand. The path
+ * usually contains "hushout" (npm installs, a clone named hushout), but a clone can live in any folder, so a command
+ * whose script is `<dir>/dist/src/cli.js` in a package named hushout counts too. Before 0.4.1 such hooks were
+ * invisible to `doctor` and left behind by `uninstall`.
+ */
+export function isHushoutCommand(command) {
+    if (typeof command !== 'string' || !/ hook\b/.test(command))
+        return false;
+    if (command.includes(MARKER))
+        return true;
+    const script = /"([^"]*[\\/]dist[\\/]src[\\/]cli\.js)"/.exec(command)?.[1];
+    if (!script || basename(script) !== 'cli.js')
+        return false;
+    try {
+        const pkg = JSON.parse(readFileSync(join(dirname(script), '..', '..', 'package.json'), 'utf8'));
+        return pkg?.name === MARKER;
+    }
+    catch {
+        return false;
+    }
+}
+const isOurs = (h) => isHushoutCommand(h.command);
 function load(path) {
     if (!existsSync(path))
         return {};

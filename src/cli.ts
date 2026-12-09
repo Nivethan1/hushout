@@ -36,6 +36,43 @@ function arg(args: string[], name: string): string | undefined {
   return i >= 0 ? args[i + 1] : undefined;
 }
 
+/** Options each command accepts: `true` takes a value, `false` is a flag. Commands not listed take no options. */
+const OPTIONS: Record<string, Record<string, boolean>> = {
+  install: { '--user': false, '--project': false, '--local': false, '--settings': true, '--command': true, '--wrap-secret-commands': false },
+  uninstall: { '--user': false, '--project': false, '--local': false, '--settings': true },
+  redact: { '--cwd': true },
+  scan: {},
+  doctor: {},
+};
+
+/**
+ * Validate a command's arguments before it does anything. Commands that change settings must never act on a typo:
+ * `hushout install --help` used to install into ~/.claude/settings.json, and `--settings` without a value fell back to it.
+ * Returns an error message, or undefined if the arguments are fine.
+ */
+function checkArgs(cmd: string, args: string[]): string | undefined {
+  const allowed = OPTIONS[cmd];
+  if (!allowed) return undefined;
+  let positionals = 0;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (!a.startsWith('-')) {
+      positionals++;
+      continue;
+    }
+    if (!(a in allowed)) return `unknown option "${a}" for "${cmd}"`;
+    if (allowed[a]) {
+      const v = args[i + 1];
+      if (v === undefined || v.startsWith('-') || v.trim() === '') return `${a} needs a value`;
+      i++;
+    }
+  }
+  if (positionals > (cmd === 'scan' ? 1 : 0)) return `too many arguments for "${cmd}"`;
+  const scopes = ['--user', '--project', '--local', '--settings'].filter((s) => args.includes(s));
+  if (scopes.length > 1) return `choose one of ${scopes.join(', ')}`;
+  return undefined;
+}
+
 function settingsPath(args: string[]): string {
   const explicit = arg(args, '--settings');
   if (explicit) return resolve(explicit);
@@ -64,6 +101,15 @@ function version(): string {
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...args] = argv;
+  if (cmd !== undefined && cmd !== 'hook' && (args.includes('--help') || args.includes('-h'))) {
+    console.log(HELP);
+    return 0;
+  }
+  const problem = cmd === undefined ? undefined : checkArgs(cmd, args);
+  if (problem) {
+    console.error(`hushout: ${problem}. Nothing was changed.\n\n${HELP}`);
+    return 2;
+  }
   switch (cmd) {
     case 'hook': {
       const raw = await readStdin();

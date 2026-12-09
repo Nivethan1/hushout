@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { EVENTS, MARKER, WRAP_ENV } from './install.js';
+import { EVENTS, isHushoutCommand, MARKER, WRAP_ENV } from './install.js';
 import { promptScanMode } from './prompt.js';
 import { collectKnownSecrets } from './secrets.js';
 function readSettings(file) {
@@ -37,7 +37,7 @@ function inspect(file) {
     for (const [event, groups] of Object.entries(hooks)) {
         for (const g of Array.isArray(groups) ? groups : []) {
             for (const h of g?.hooks ?? []) {
-                if (typeof h?.command === 'string' && h.command.includes(MARKER) && / hook\b/.test(h.command)) {
+                if (isHushoutCommand(h?.command)) {
                     if (event === 'PreToolUse' && String(g.matcher ?? '').split('|').includes('Bash'))
                         wrapHook = true;
                     events.add(event);
