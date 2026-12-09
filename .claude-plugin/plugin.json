@@ -1,7 +1,7 @@
 {
   "name": "hushout",
   "version": "0.4.1",
-  "description": "Redacts secrets (exact values from your local .env files plus common key formats) from successful tool output before Claude sees it. Warns when a failed tool call exposed a secret.",
+  "description": "Redacts secrets (exact values from your local .env files plus common key formats) from successful tool output before Claude sees it, blocks prompts that contain secrets or attach secret files, asks before redaction markers are written to files, and warns when a failed tool call exposed a secret. Local-only, no network.",
   "author": {
     "name": "Nivethan Karalasingam",
     "url": "https://github.com/Nivethan1"

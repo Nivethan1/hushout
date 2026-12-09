@@ -1,6 +1,6 @@
 {
   "name": "hushout",
-  "description": "hushout: a Claude Code hook that redacts secrets from tool output.",
+  "description": "hushout: keep your secrets out of AI coding conversations (Claude Code plugin).",
   "owner": {
     "name": "Nivethan Karalasingam",
     "url": "https://github.com/Nivethan1"
@@ -9,7 +9,7 @@
     {
       "name": "hushout",
       "source": "./",
-      "description": "Redacts secrets from successful tool output before Claude sees it; warns when a failed tool call exposed one."
+      "description": "Redacts secrets from tool output before Claude sees it, blocks prompts that contain secrets or attach secret files (@.env), and asks before markers are written back to files. Local-only."
     }
   ]
 }
