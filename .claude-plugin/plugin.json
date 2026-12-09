@@ -1,6 +1,6 @@
 {
   "name": "hushout",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Redacts secrets (exact values from your local .env files plus common key formats) from successful tool output before Claude sees it. Warns when a failed tool call exposed a secret.",
   "author": {
     "name": "Nivethan Karalasingam",

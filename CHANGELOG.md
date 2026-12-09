@@ -5,6 +5,16 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.1]: 2026-12-09
+
+### Fixed
+- **Commands no longer act on bad arguments.** `hushout install --help` used to install into `~/.claude/settings.json`, and
+  `--settings` without a file name fell back to it. Every command now checks its options first. Unknown options, missing values
+  and conflicting scopes (e.g. `--project --local`) exit with status 2 and "Nothing was changed". `--help` and `-h` print help.
+- **Clones in any folder are recognised.** `doctor` and `uninstall` only recognised hushout's hooks when the command path
+  contained "hushout". Hooks installed from a clone in another folder were reported as missing, left behind by `uninstall`, and made
+  one doctor test fail. A hook that runs `<dir>/dist/src/cli.js` of a package named `hushout` now counts too. Reported in #22.
+
 ## [0.4.0]: 2026-12-08
 
 ### Security

@@ -1,6 +1,6 @@
 {
   "name": "hushout",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Redact secrets from AI coding-agent tool output before the model sees it. A Claude Code PostToolUse hook with exact .env value matching.",
   "license": "MIT",
   "author": "Nivethan Karalasingam",
