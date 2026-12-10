@@ -65,6 +65,7 @@ most needed: hushout has only been tested live on Windows so far. Anything confu
 - Keep them focused. Describe the problem first, then the change, and note anything you couldn't test.
 - `npm test` and `npm run typecheck` must pass, and `dist/src` must be rebuilt.
 - CI runs on Linux, Windows and macOS with Node 22, 24 and 26, plus CodeQL, a dependency review and a secret scan.
+- `main` only changes through pull requests, and every check above must pass first, for the maintainer too. Your branch must be up to date with `main` and review conversations resolved before it is merged.
 
 ## AI-assisted contributions
 
