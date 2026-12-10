@@ -45,7 +45,7 @@ it protects, what it doesn't, and why. It was written by the maintainer and has 
 | **Malicious repository `.env` file** with common words as "secret" values, to hide text from the model | Possible: values of 8+ characters with a secret-looking name are redacted everywhere. This can hide information but cannot leak any; the repository author already controls that content |
 | **Huge or special `.env` files** (FIFOs, devices) to block the hook | Only regular files are read; parent-directory search is limited to 6 levels |
 | **Malicious project `.claude/settings.json`** pointing at a fake hushout | Out of scope: Claude Code's own trust prompt governs project settings. `hushout doctor` never runs commands from settings files; it only checks that paths exist |
-| **Supply chain** | No runtime dependencies. Two dev dependencies (TypeScript, @types/node). The plugin's compiled `dist/src` is verified against the source in CI. npm releases are built from a tagged commit that passed CI |
+| **Supply chain** | No runtime dependencies. Two dev dependencies (TypeScript, @types/node). The plugin's compiled `dist/src` is verified against the source in CI. npm releases are built from a tagged commit that passed CI. Repository rules require a pull request with all 12 CI and security checks passing before anything reaches `main`, block force-pushes and deletion of `main` and `stable`, and make `v*` release tags immutable |
 | **hushout leaking secrets itself** | No network requests (the plugin declares no hosts); nothing written to disk except settings changes by `install`/`uninstall`; output, errors and reports contain rule and variable names, never values. Fail-closed by default: if redaction throws, the output is withheld |
 
 ## False positives and negatives
