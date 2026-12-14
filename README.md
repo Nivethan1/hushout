@@ -16,6 +16,10 @@ passwords and access tokens out of the conversation with the model.
 Everything runs locally. There are no network requests and no telemetry. hushout is an extra layer of protection that reduces
 accidental exposure; it doesn't replace proper credential management (see [Limitations](#limitations)).
 
+Your credentials stay yours: hushout never edits, moves, encrypts or deletes your `.env` files or keys, and your code and tools
+keep using them as before. It only changes what Claude is shown. If Claude Code doesn't run the hook (for example it times out
+or a tool call fails), the original output can still reach Claude.
+
 ![Without hushout, Claude sees the .env values; with hushout, secrets become REDACTED markers while ordinary settings stay readable](docs/assets/demo.svg)
 
 ## Quick start
