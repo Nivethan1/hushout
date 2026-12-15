@@ -15,6 +15,8 @@ issues; anything labelled `help wanted` is open for contributions.
 - Coverage in CI (#14), troubleshooting docs (#15), a latency benchmark (#16).
 
 ## Other coding agents
+- Goal: credential protection for AI coding agents in general, not only Claude Code. Order under research: Copilot CLI, Codex,
+  Gemini/Antigravity CLI, OpenCode. Nothing ships as supported until it is tested and documented.
 - GitHub Copilot CLI (#18), then other agents whose hooks can replace tool output (tracking: #17). The redactor is agent-independent;
   each adapter only translates hook input and output.
 
