@@ -98,6 +98,10 @@ describe('hook --agent (command line)', () => {
     assert.equal(p.status, 0, p.stderr);
     assert.equal(JSON.parse(p.stdout).decision, 'block');
   });
+  it('claude: never treats the payload as another agent’s', () => {
+    const p = cli(['--agent', 'claude'], PAYLOADS.codex(FAKE.github, cwd));
+    assert.match(JSON.parse(p.stdout).hookSpecificOutput.updatedToolOutput, /REDACTED/);
+  });
   it('claude: same answer as no option', () => {
     const payload = PAYLOADS.claude(FAKE.github, cwd);
     assert.equal(cli(['--agent', 'claude'], payload).stdout, cli([], payload).stdout);

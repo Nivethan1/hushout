@@ -15,6 +15,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { identifyAgent, isRecord, type Agent } from './agents/identify.js';
 import { adapterFor } from './agents/registry.js';
 import { runAgentHook } from './agents/run.js';
+import { EVENT_HINT } from './agents/adapter.js';
 import { countMarkers } from './markers.js';
 import { createRedactor, redactDeep, summarize, withholdDeep, type Hits } from './redact.js';
 import { collectKnownSecrets } from './secrets.js';
@@ -204,7 +205,7 @@ const AGENT_NAMES: Record<Agent, string> = {
 function runForeignPayload(input: HookInput, agent: Agent, expected: Agent, env: NodeJS.ProcessEnv, home?: string): HookResult {
   const hits: Hits = new Map();
   const { tool_input: _call, toolArgs: _args, ...rest } = input as Record<string, unknown>;
-  const isToolOutput = input.hook_event_name === 'PostToolUse' || 'toolResult' in rest || 'result' in rest;
+  const isToolOutput = input.hook_event_name === 'PostToolUse' || rest[EVENT_HINT] === 'postToolUse' || 'toolResult' in rest || 'result' in rest;
   let scanned = true;
   try {
     const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
@@ -233,27 +234,29 @@ const MALFORMED: HookResult = {
 };
 
 /** Parse the raw hook input and run the hook. Never echoes the input: it may contain secrets. */
-export function runHookText(raw: string, env: NodeJS.ProcessEnv = process.env, home?: string, expected: Agent = 'claude'): HookResult {
+export function runHookText(raw: string, env: NodeJS.ProcessEnv = process.env, home?: string, expected?: Agent, event?: string): HookResult {
   let input: unknown;
   try {
     input = JSON.parse(raw);
   } catch {
     return MALFORMED;
   }
-  return isRecord(input) ? runHook(input, env, home, expected) : MALFORMED;
+  if (!isRecord(input)) return MALFORMED;
+  // For agents whose payloads don't say which event they are; the installed command does.
+  return runHook(event && typeof input['hook_event_name'] !== 'string' ? { ...input, [EVENT_HINT]: event } : input, env, home, expected);
 }
 
 /**
  * `expected` is the agent named with `--agent`. It matters when an agent changes its format: without it the payload would be taken
- * for Claude Code's and answered in a way the agent ignores; with it, hushout notices and warns.
+ * for Claude Code's and answered in a way the agent ignores; with it, hushout notices and warns. `claude` skips the guessing.
  */
-export function runHook(input: HookInput, env: NodeJS.ProcessEnv = process.env, home?: string, expected: Agent = 'claude'): HookResult {
+export function runHook(input: HookInput, env: NodeJS.ProcessEnv = process.env, home?: string, expected?: Agent): HookResult {
   const hits: Hits = new Map();
-  const agent = identifyAgent(input);
-  if (expected !== 'claude' && agent !== expected) return runForeignPayload(input, agent, expected, env, home);
+  const agent = expected === 'claude' ? 'claude' : identifyAgent(input);
+  if (expected && agent !== expected) return runForeignPayload(input, agent, expected, env, home);
   const adapter = adapterFor(agent);
   if (adapter) return runAgentHook(adapter, input as Record<string, unknown>, env, home) ?? runForeignPayload(input, 'unknown', agent, env, home);
-  if (agent !== 'claude') return runForeignPayload(input, agent, expected, env, home);
+  if (agent !== 'claude') return runForeignPayload(input, agent, 'claude', env, home);
   if (input.hook_event_name === 'UserPromptSubmit') return runPromptScan(input, env, home);
   if (input.hook_event_name === 'PreToolUse') return input.tool_name === 'Bash' ? runBashWrap(input, env, home) : runWriteGuard(input);
   if (input.hook_event_name === 'PostToolUseFailure') return runFailureHook(input, env, home);

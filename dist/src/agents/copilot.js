@@ -16,6 +16,7 @@
  */
 import { join } from 'node:path';
 import { countMarkers } from '../markers.js';
+import { EVENT_HINT } from './adapter.js';
 import { patchMarkers } from './codex.js';
 import { isRecord } from './identify.js';
 const viaClaudeSettings = (p) => typeof p['hook_event_name'] === 'string';
@@ -53,7 +54,7 @@ function parse(p) {
     const name = p['toolName'] ?? p['tool_name'];
     const tool = typeof name === 'string' ? name : 'tool';
     const result = p['toolResult'] ?? p['tool_result'];
-    if (result !== undefined) {
+    if (result !== undefined || p[EVENT_HINT] === 'postToolUse') {
         const text = isRecord(result) ? (result['textResultForLlm'] ?? result['text_result_for_llm']) : undefined;
         return text === undefined ? { kind: 'unrecognised' } : { kind: 'output', tool, output: text };
     }

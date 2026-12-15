@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { runHook } from '../src/hook.js';
+import { runHook, runHookText } from '../src/hook.js';
 import { PAYLOADS } from './agent-payloads.js';
 import { FAKE } from './fixtures.js';
 
@@ -66,6 +66,16 @@ describe('Copilot adapter', () => {
     assert.equal(native('powershell', { command: 'ls' }), undefined, 'never answers for other tools');
     const compat = { ...compatBase, hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { path: 'x', file_text: m } };
     assert.equal(out(compat).hookSpecificOutput.permissionDecision, 'deny');
+  });
+
+  it('--event postToolUse: a renamed output field is never silent', () => {
+    const raw = JSON.stringify({ ...nativeBase, newResult: { text: FAKE.custom } });
+    const r = runHookText(raw, {}, cwd, 'copilot', 'postToolUse');
+    assert.equal(r.exitCode, 2);
+    assert.ok(!r.warning!.includes(FAKE.custom));
+    const ok = runHookText(JSON.stringify(PAYLOADS.copilotNative(FAKE.custom, cwd)), {}, cwd, 'copilot', 'postToolUse');
+    assert.ok((ok.output as any).modifiedResult);
+    assert.deepEqual(runHookText(raw, {}, cwd, 'copilot', 'preToolUse').exitCode, undefined);
   });
 
   it('an unknown result format with a secret: status 2, so Copilot shows the warning', () => {

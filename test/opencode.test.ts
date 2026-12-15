@@ -38,6 +38,18 @@ describe('OpenCode plugin', () => {
     assert.deepEqual(e.error, { type: 'x', message: 'no [REDACTED:env:WEBHOOK_SECRET]' });
   });
 
+  it('redacts errors in other shapes, and leaves clean values untouched', async () => {
+    const fire = await fresh();
+    const m = '[REDACTED:env:WEBHOOK_SECRET]';
+    assert.equal((await fire('execute.after', { error: FAKE.custom })).error, m);
+    assert.equal((await fire('execute.after', { error: new Error(FAKE.custom) })).error.message, m);
+    assert.deepEqual((await fire('execute.after', { error: { message: 'x', details: FAKE.custom } })).error, { message: 'x', details: m });
+    const result = { bytes: new Uint8Array([1, 2]) };
+    const error = new Error('fine');
+    const e = await fire('execute.after', { result, error });
+    assert.ok(e.result === result && e.error === error);
+  });
+
   it('redacts a prompt; HUSHOUT_PROMPT_SCAN=off leaves it alone', async () => {
     const prompt = () => ({ prompt: { text: `use ${FAKE.custom}`, files: [] } });
     assert.equal((await (await fresh())('prompt', prompt())).prompt.text, 'use [REDACTED:env:WEBHOOK_SECRET]');
@@ -47,6 +59,9 @@ describe('OpenCode plugin', () => {
   it('refuses a prompt that attaches a secret file', async () => {
     const fire = await fresh();
     await assert.rejects(fire('prompt', { prompt: { text: 'x', files: [{ uri: 'file:///p/.env' }] } }), /attaches a secret file/);
+    for (const uri of ['file:///p/.env?start=1&end=9', 'file:///p/%2Eenv']) {
+      await assert.rejects(fire('prompt', { prompt: { text: 'x', files: [{ uri }] } }), /attaches a secret file/);
+    }
     await fire('prompt', { prompt: { text: 'x', files: [{ uri: 'file:///p/readme.md' }] } });
   });
 

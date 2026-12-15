@@ -20,7 +20,7 @@ agent ──payload──▶ identify.ts ──▶ adapter.parse ──▶ run.t
    benefit. Only prompt scanning and marker counting are shared.
 2. **One answer per agent, never a combined one.** Codex ignores a valid `decision: block` when `updatedToolOutput` is also present,
    so an answer that tries to please every agent would leak.
-3. **The payload decides the adapter; `--agent` states what to expect.** Known payloads are handled without the option. With it, a
+3. **The payload decides the adapter; `--agent` states what to expect** (`--agent claude` skips the guessing)**.** Known payloads are handled without the option. With it, a
    changed payload format produces a warning (and on Codex, withheld output) instead of an answer the agent ignores.
 4. **Unrecognised tool output is never silent.** Status 2 if it contains a known secret, otherwise 1. See `runForeignPayload`.
 5. **Capabilities are data**, so `doctor` and the docs can state the gaps. `yes` means observed in a live run.
@@ -34,7 +34,10 @@ the model, without trusting a model's own description. Only fake secrets are use
 ## Setup commands
 
 `hushout install --agent <name>`, `uninstall --agent <name>` and `doctor --agent <name>` (`src/agents/setup.ts`). They only touch the
-agent's own hooks file, never Claude Code's settings. `doctor` runs a self-test in the agent's format and prints the known gaps.
+agent's own hooks file, never Claude Code's settings, and keep hooks the user added. The registered command uses absolute paths to Node
+and hushout, so neither PATH nor a file in a repository can replace them; reinstall after moving or upgrading Node. `doctor` runs the same
+command through the same kind of shell, compares the registered command with the expected one (it never runs a command it finds in a
+file), and prints the known gaps.
 Not yet verified live: a hook installed this way running inside Codex, because the user has to trust it first.
 
 ## OpenCode (2.5.1, Windows, 2026-12-15)

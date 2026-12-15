@@ -8,6 +8,9 @@
 import type { HookEvents } from '../install.js';
 import type { Agent } from './identify.js';
 
+/** Field hushout adds to payloads that don't name their event, from `--event`. */
+export const EVENT_HINT = 'hushout_event';
+
 export type AgentEvent =
   /** A tool finished and the model is about to see `output` (any JSON value; its shape is kept). */
   | { kind: 'output'; tool: string; output: unknown }

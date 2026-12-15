@@ -38,6 +38,16 @@ function redact<T>(value: T, cwd: string, env: NodeJS.ProcessEnv, hits: Hits = n
   }
 }
 
+/** `file:///p/%2Eenv?start=1` → `file:///p/.env` */
+function plainPath(uri: string): string {
+  const path = uri.replace(/[?#].*$/, '');
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 function addedMarkers(tool: unknown, input: unknown): number {
   if (!isRecord(input)) return 0;
   if (tool === 'write') return countMarkers(input['content']);
@@ -87,12 +97,15 @@ export function createPlugin(env: NodeJS.ProcessEnv = process.env) {
       });
 
       await ctx.tool.hook('execute.after', async (e) => {
-        if (e['result'] !== undefined) e['result'] = redact(e['result'], cwd, env);
+        // Only replace what changed: a result can hold values that don't survive a copy.
+        const hits: Hits = new Map();
+        const result = redact(e['result'], cwd, env, hits);
+        if (hits.size > 0) e['result'] = result;
         const error = e['error'];
-        if (isRecord(error) && typeof error['message'] === 'string') {
-          const message = redact(error['message'], cwd, env);
-          if (message !== error['message']) e['error'] = { ...error, message };
-        }
+        hits.clear();
+        // `message` is named because it isn't enumerable on Error objects.
+        const clean = redact(isRecord(error) ? { ...error, message: error['message'] } : error, cwd, env, hits);
+        if (hits.size > 0) e['error'] = clean;
       });
 
       for (const request of ['context', 'compaction', 'generate', 'title']) {
@@ -106,7 +119,7 @@ export function createPlugin(env: NodeJS.ProcessEnv = process.env) {
         const names = (Array.isArray(prompt['files']) ? prompt['files'] : []).flatMap((f) =>
           isRecord(f) ? ['name', 'filename', 'path', 'uri', 'url'].map((k) => f[k]).filter((v) => typeof v === 'string') : [],
         );
-        const secret = names.find((n) => secretFileMentions(`@"${n}"`).length > 0);
+        const secret = names.map(plainPath).find((n) => secretFileMentions(`@"${n}"`).length > 0);
         if (secret) throw new Error(`hushout: prompt not sent, because it attaches a secret file (${secret}).`);
         if (typeof prompt['text'] === 'string') prompt['text'] = redact(prompt['text'], cwd, env);
       });

@@ -60,20 +60,20 @@ for (const adapter of AGENTS) {
 
     it('rejects Claude-only options without changing anything', () => {
       const s = sandbox();
-      for (const extra of [['--local'], ['--settings', 'x.json'], ['--wrap-secret-commands']]) {
+      for (const extra of [['--local'], ['--settings', 'x.json'], ['--wrap-secret-commands'], ['--command', 'x hook']]) {
         assert.equal(s.cli('install', '--agent', name, ...extra).status, 2);
       }
       assert.deepEqual(readdirSync(s.home), ['project']);
     });
 
-    it('doctor fails when the hook script is gone', () => {
+    it('doctor fails when the registered command is not the current one', () => {
       const s = sandbox();
       const file = hooksFile(adapter, 'user', { home: s.home, env: {}, cwd: s.cwd });
       s.cli('install', '--agent', name);
       writeFileSync(file, readFileSync(file, 'utf8').replaceAll(dirname(CLI).replace(/\\/g, '/'), '/gone/hushout'));
       const d = s.cli('doctor', '--agent', name);
       assert.equal(d.status, 1);
-      assert.match(d.stdout, /no longer exists|not the plugin this hushout writes/);
+      assert.match(d.stdout, /not the (one|plugin) this hushout writes/);
     });
   });
 }
@@ -110,13 +110,31 @@ describe('agent option and hook command', () => {
     for (const cmd of ['install', 'uninstall', 'doctor']) assert.equal(s.cli(cmd, '--agent', 'nope').status, 2);
     assert.deepEqual(readdirSync(s.home), ['project']);
   });
-  it('starts with an unquoted word on Windows, with the quoted Node path elsewhere', () => {
-    assert.equal(agentHookCommand('codex', 'C:\\a b\\cli.js', 'C:\\n\\node.exe', 'win32'), 'node "C:/a b/cli.js" hook --agent codex');
-    assert.equal(agentHookCommand('codex', '/a b/cli.js', '/n/node', 'linux'), '"/n/node" "/a b/cli.js" hook --agent codex');
+  it('uses absolute paths, in PowerShell form on Windows', () => {
+    const win = agentHookCommand('codex', 'C:\\a b\\cli.js', undefined, 'C:\\n m\\node.exe', 'win32');
+    assert.equal(win, '& "C:/n m/node.exe" "C:/a b/cli.js" hook --agent codex');
+    assert.equal(agentHookCommand('copilot', '/a b/cli.js', 'preToolUse', '/n/node', 'linux'), '"/n/node" "/a b/cli.js" hook --agent copilot --event preToolUse');
   });
   it('refuses paths that could break out of the quotes', () => {
-    assert.throws(() => agentHookCommand('codex', '/a"; rm x/cli.js', '/n/node', 'linux'), /metacharacters/);
-    assert.throws(() => agentHookCommand('codex', '/a/cli.js', '/n$(x)/node', 'linux'), /metacharacters/);
+    assert.throws(() => agentHookCommand('codex', '/a"; rm x/cli.js', undefined, '/n/node', 'linux'), /metacharacters/);
+    assert.throws(() => agentHookCommand('codex', '/a/cli.js', undefined, '/n$(x)/node', 'linux'), /metacharacters/);
+  });
+});
+
+describe('hooks the user added to Copilot’s hushout.json', () => {
+  it('survive a reinstall and an uninstall', () => {
+    const s = sandbox();
+    const file = join(s.home, '.copilot', 'hooks', 'hushout.json');
+    s.cli('install', '--agent', 'copilot');
+    const config = JSON.parse(readFileSync(file, 'utf8'));
+    const mine = { type: 'command', command: 'echo mine' };
+    config.hooks.postToolUse.push(mine);
+    config.hooks.sessionStart = [mine];
+    writeFileSync(file, JSON.stringify(config));
+    s.cli('install', '--agent', 'copilot');
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).hooks.postToolUse.length, 2);
+    s.cli('uninstall', '--agent', 'copilot');
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).hooks, { postToolUse: [mine], sessionStart: [mine] });
   });
 });
 

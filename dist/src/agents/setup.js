@@ -9,16 +9,21 @@ export function hooksFile(adapter, scope, ctx) {
     return scope === 'project' ? adapter.setup.projectFile(ctx) : adapter.setup.userFile(ctx);
 }
 /**
- * Hook command for agents whose shell we don't control. Windows: `node` from PATH, because a command that starts with a quoted
- * path breaks in both `cmd /c` (it strips the outer quotes) and PowerShell (it is a string, not a command).
+ * Hook command, with absolute paths so that nothing on PATH or in a repository can stand in for Node. Codex and Copilot CLI both start
+ * hooks through PowerShell on Windows (observed), where a quoted path needs `&` to be run, and through a POSIX shell elsewhere.
  */
-export function agentHookCommand(agent, cli, node = process.execPath, platform = process.platform) {
-    const path = cli.replace(/\\/g, '/');
-    for (const p of platform === 'win32' ? [path] : [path, node]) {
-        if (/["`$\\!%\r\n]/.test(p))
-            throw new Error(`install path contains shell metacharacters (${p}); pass --command explicitly`);
+export function agentHookCommand(agent, cli, event, node = process.execPath, platform = process.platform) {
+    const windows = platform === 'win32';
+    const paths = [node, cli].map((p) => (windows ? p.replace(/\\/g, '/') : p));
+    for (const p of paths) {
+        if (/["`$\\!\r\n]/.test(p))
+            throw new Error(`install path contains shell metacharacters (${p})`);
     }
-    return `${platform === 'win32' ? 'node' : `"${node}"`} "${path}" hook --agent ${agent}`;
+    return `${windows ? '& ' : ''}"${paths[0]}" "${paths[1]}" hook --agent ${agent}${event ? ` --event ${event}` : ''}`;
+}
+/** The exact command hushout registers for an event. Copilot's payloads don't name their event, so the command does. */
+function commandFor(adapter, cli, event) {
+    return agentHookCommand(adapter.agent, cli, adapter.setup.format === 'copilot' ? event : undefined);
 }
 const PLUGIN_HEADER = '// Written by `hushout install --agent opencode`. Remove it with `hushout uninstall --agent opencode`.';
 /**
@@ -39,15 +44,14 @@ try {
     id: 'hushout',
     setup: async (ctx) => {
       await ctx.tool.hook('execute.after', stop);
-      await ctx.session.hook('context', stop);
-      await ctx.session.hook('prompt', stop);
+      for (const name of ['context', 'compaction', 'generate', 'title', 'prompt']) await ctx.session.hook(name, stop);
     },
   };
 }
 export default plugin;
 `;
 }
-export function installAgent(adapter, file, cli, customCommand) {
+export function installAgent(adapter, file, cli) {
     if (adapter.setup.format === 'opencode') {
         const existed = existsSync(file);
         if (existed && !readFileSync(file, 'utf8').startsWith(PLUGIN_HEADER))
@@ -56,17 +60,25 @@ export function installAgent(adapter, file, cli, customCommand) {
         writeFileSync(file, pluginStub(cli), 'utf8');
         return existed ? 'updated' : 'installed';
     }
-    const command = customCommand ?? agentHookCommand(adapter.agent, cli);
     if (adapter.setup.format === 'claude')
-        return install(file, command, { events: adapter.setup.events });
-    // Copilot reads every file in its hooks folder, so hushout has one of its own and never edits the user's.
+        return install(file, commandFor(adapter, cli, ''), { events: adapter.setup.events });
+    // Copilot reads every file in its hooks folder, so hushout has one of its own. Anything the user added to it is kept.
     const existed = existsSync(file);
     if (existed && registered(file).size === 0)
         throw new Error(`${file} exists but is not hushout's; not modifying it.`);
-    const hooks = Object.fromEntries(Object.entries(adapter.setup.events).map(([event, { timeout }]) => [event, [{ type: 'command', command, timeoutSec: timeout }]]));
+    const config = existed ? withoutOurs(file) : { version: 1, hooks: {} };
+    for (const [event, { timeout }] of Object.entries(adapter.setup.events)) {
+        (config.hooks[event] ??= []).push({ type: 'command', command: commandFor(adapter, cli, event), timeoutSec: timeout });
+    }
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ version: 1, hooks }, null, 2) + '\n', 'utf8');
+    writeFileSync(file, JSON.stringify(config, null, 2) + '\n', 'utf8');
     return existed ? 'updated' : 'installed';
+}
+/** A Copilot hooks file with hushout's entries removed. */
+function withoutOurs(file) {
+    const config = JSON.parse(readFileSync(file, 'utf8'));
+    const kept = Object.entries(config.hooks).map(([event, list]) => [event, list.filter((h) => !isHushoutCommand(h?.command))]);
+    return { ...config, hooks: Object.fromEntries(kept.filter(([, list]) => list.length > 0)) };
 }
 export function uninstallAgent(adapter, file) {
     if (adapter.setup.format === 'opencode') {
@@ -78,7 +90,12 @@ export function uninstallAgent(adapter, file) {
     if (adapter.setup.format === 'claude')
         return uninstall(file);
     const n = existsSync(file) ? [...registered(file).values()].flat().length : 0;
-    if (n)
+    if (!n)
+        return 0;
+    const rest = withoutOurs(file);
+    if (Object.keys(rest.hooks).length)
+        writeFileSync(file, JSON.stringify(rest, null, 2) + '\n', 'utf8');
+    else
         rmSync(file);
     return n;
 }
@@ -121,7 +138,10 @@ async function selfTest(adapter, cli, cwd) {
         : { level: 'fail', message: `self-test: the hook did not redact a fake GitHub token in ${adapter.label}'s format` };
 }
 function hookSelfTest(setup, agent, cli, text, cwd) {
-    const r = spawnSync(process.execPath, [cli, 'hook', '--agent', agent], {
+    // The same command the agent runs, through the same kind of shell.
+    const command = agentHookCommand(agent, cli, setup.format === 'copilot' ? 'postToolUse' : undefined);
+    const [shell, args] = process.platform === 'win32' ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command]] : ['/bin/sh', ['-c', command]];
+    const r = spawnSync(shell, args, {
         input: JSON.stringify(setup.sample(text, cwd)),
         encoding: 'utf8',
         timeout: 20_000,
@@ -156,13 +176,13 @@ export async function runAgentDoctor(adapter, ctx, cli) {
         checks.push(missing.length
             ? { level: 'fail', message: `${file}: missing ${missing.join(', ')}; run \`hushout install --agent ${adapter.agent}\` again` }
             : { level: 'ok', message: `${file}: hooks installed (${[...found.keys()].join(', ')})` });
-        for (const command of new Set([...found.values()].flat())) {
-            const script = /"([^"]*cli\.js)"/.exec(command)?.[1];
-            if (script && !existsSync(script))
-                checks.push({ level: 'fail', message: `${file}: the hook points to ${script}, which no longer exists` });
-            if (!command.includes(`--agent ${adapter.agent}`)) {
-                checks.push({ level: 'fail', message: `${file}: the hook runs without \`--agent ${adapter.agent}\`; run the install command again` });
-            }
+        // Compared, never run: a project's hooks file comes from the repository.
+        const stale = [...found].some(([event, commands]) => commands.some((c) => c !== commandFor(adapter, cli, event)));
+        if (stale) {
+            checks.push({
+                level: 'fail',
+                message: `${file}: the hook command is not the one this hushout writes (moved, or Node changed?); run \`hushout install --agent ${adapter.agent}\` again`,
+            });
         }
     }
     if (!installed)

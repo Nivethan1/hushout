@@ -80,7 +80,7 @@ function checkArgs(cmd: string, args: string[]): string | undefined {
   if (agent !== undefined) {
     const names = ['claude', ...AGENTS.map((a) => a.agent)];
     if (!names.includes(agent)) return `--agent must be one of ${names.join(', ')}`;
-    const claudeOnly = ['--local', '--settings', '--wrap-secret-commands'].find((o) => args.includes(o));
+    const claudeOnly = ['--local', '--settings', '--command', '--wrap-secret-commands'].find((o) => args.includes(o));
     if (agent !== 'claude' && claudeOnly) return `${claudeOnly} works only with Claude Code`;
   }
   return undefined;
@@ -115,8 +115,8 @@ function version(): string {
 const setupContext = () => ({ home: homedir(), env: process.env, cwd: process.cwd() });
 
 /** `--agent` for the hook. A bad value is an error rather than a fallback: a misconfigured hook must not look like it works. */
-function hookAgent(args: string[]): Agent {
-  if (!args.includes('--agent')) return 'claude';
+function hookAgent(args: string[]): Agent | undefined {
+  if (!args.includes('--agent')) return undefined;
   const name = arg(args, '--agent') ?? '';
   const names = ['claude', ...ADAPTERS.map((a) => a.agent)];
   if (!names.includes(name)) throw new Error(`--agent must be one of ${names.join(', ')}. Nothing was checked or redacted.`);
@@ -136,7 +136,7 @@ async function main(argv: string[]): Promise<number> {
   }
   switch (cmd) {
     case 'hook': {
-      const { output, warning, exitCode } = runHookText(await readStdin(), process.env, undefined, hookAgent(args));
+      const { output, warning, exitCode } = runHookText(await readStdin(), process.env, undefined, hookAgent(args), arg(args, '--event'));
       if (output) process.stdout.write(JSON.stringify(output));
       if (warning) process.stderr.write(warning + '\n');
       return exitCode ?? 0;
@@ -157,7 +157,7 @@ async function main(argv: string[]): Promise<number> {
       if (adapter) {
         const file = hooksFile(adapter, args.includes('--project') ? 'project' : 'user', setupContext());
         const cli = realpathSync(fileURLToPath(import.meta.url));
-        console.log(`hushout: ${installAgent(adapter, file, cli, arg(args, '--command'))} hooks in ${file}`);
+        console.log(`hushout: ${installAgent(adapter, file, cli)} hooks in ${file}`);
         console.log(`EXPERIMENTAL: ${adapter.label} support has known gaps. Run \`hushout doctor --agent ${adapter.agent}\` to see them.`);
         console.log(adapter.setup.next);
         return 0;

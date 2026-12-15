@@ -81,7 +81,7 @@ function checkArgs(cmd, args) {
         const names = ['claude', ...AGENTS.map((a) => a.agent)];
         if (!names.includes(agent))
             return `--agent must be one of ${names.join(', ')}`;
-        const claudeOnly = ['--local', '--settings', '--wrap-secret-commands'].find((o) => args.includes(o));
+        const claudeOnly = ['--local', '--settings', '--command', '--wrap-secret-commands'].find((o) => args.includes(o));
         if (agent !== 'claude' && claudeOnly)
             return `${claudeOnly} works only with Claude Code`;
     }
@@ -117,7 +117,7 @@ const setupContext = () => ({ home: homedir(), env: process.env, cwd: process.cw
 /** `--agent` for the hook. A bad value is an error rather than a fallback: a misconfigured hook must not look like it works. */
 function hookAgent(args) {
     if (!args.includes('--agent'))
-        return 'claude';
+        return undefined;
     const name = arg(args, '--agent') ?? '';
     const names = ['claude', ...ADAPTERS.map((a) => a.agent)];
     if (!names.includes(name))
@@ -137,7 +137,7 @@ async function main(argv) {
     }
     switch (cmd) {
         case 'hook': {
-            const { output, warning, exitCode } = runHookText(await readStdin(), process.env, undefined, hookAgent(args));
+            const { output, warning, exitCode } = runHookText(await readStdin(), process.env, undefined, hookAgent(args), arg(args, '--event'));
             if (output)
                 process.stdout.write(JSON.stringify(output));
             if (warning)
@@ -161,7 +161,7 @@ async function main(argv) {
             if (adapter) {
                 const file = hooksFile(adapter, args.includes('--project') ? 'project' : 'user', setupContext());
                 const cli = realpathSync(fileURLToPath(import.meta.url));
-                console.log(`hushout: ${installAgent(adapter, file, cli, arg(args, '--command'))} hooks in ${file}`);
+                console.log(`hushout: ${installAgent(adapter, file, cli)} hooks in ${file}`);
                 console.log(`EXPERIMENTAL: ${adapter.label} support has known gaps. Run \`hushout doctor --agent ${adapter.agent}\` to see them.`);
                 console.log(adapter.setup.next);
                 return 0;

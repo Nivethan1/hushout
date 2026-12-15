@@ -15,6 +15,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { identifyAgent, isRecord } from './agents/identify.js';
 import { adapterFor } from './agents/registry.js';
 import { runAgentHook } from './agents/run.js';
+import { EVENT_HINT } from './agents/adapter.js';
 import { countMarkers } from './markers.js';
 import { createRedactor, redactDeep, summarize, withholdDeep } from './redact.js';
 import { collectKnownSecrets } from './secrets.js';
@@ -179,7 +180,7 @@ const AGENT_NAMES = {
 function runForeignPayload(input, agent, expected, env, home) {
     const hits = new Map();
     const { tool_input: _call, toolArgs: _args, ...rest } = input;
-    const isToolOutput = input.hook_event_name === 'PostToolUse' || 'toolResult' in rest || 'result' in rest;
+    const isToolOutput = input.hook_event_name === 'PostToolUse' || rest[EVENT_HINT] === 'postToolUse' || 'toolResult' in rest || 'result' in rest;
     let scanned = true;
     try {
         const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
@@ -207,7 +208,7 @@ const MALFORMED = {
     warning: 'hushout: hook input was not a valid JSON object; nothing was checked or redacted.',
 };
 /** Parse the raw hook input and run the hook. Never echoes the input: it may contain secrets. */
-export function runHookText(raw, env = process.env, home, expected = 'claude') {
+export function runHookText(raw, env = process.env, home, expected, event) {
     let input;
     try {
         input = JSON.parse(raw);
@@ -215,22 +216,25 @@ export function runHookText(raw, env = process.env, home, expected = 'claude') {
     catch {
         return MALFORMED;
     }
-    return isRecord(input) ? runHook(input, env, home, expected) : MALFORMED;
+    if (!isRecord(input))
+        return MALFORMED;
+    // For agents whose payloads don't say which event they are; the installed command does.
+    return runHook(event && typeof input['hook_event_name'] !== 'string' ? { ...input, [EVENT_HINT]: event } : input, env, home, expected);
 }
 /**
  * `expected` is the agent named with `--agent`. It matters when an agent changes its format: without it the payload would be taken
- * for Claude Code's and answered in a way the agent ignores; with it, hushout notices and warns.
+ * for Claude Code's and answered in a way the agent ignores; with it, hushout notices and warns. `claude` skips the guessing.
  */
-export function runHook(input, env = process.env, home, expected = 'claude') {
+export function runHook(input, env = process.env, home, expected) {
     const hits = new Map();
-    const agent = identifyAgent(input);
-    if (expected !== 'claude' && agent !== expected)
+    const agent = expected === 'claude' ? 'claude' : identifyAgent(input);
+    if (expected && agent !== expected)
         return runForeignPayload(input, agent, expected, env, home);
     const adapter = adapterFor(agent);
     if (adapter)
         return runAgentHook(adapter, input, env, home) ?? runForeignPayload(input, 'unknown', agent, env, home);
     if (agent !== 'claude')
-        return runForeignPayload(input, agent, expected, env, home);
+        return runForeignPayload(input, agent, 'claude', env, home);
     if (input.hook_event_name === 'UserPromptSubmit')
         return runPromptScan(input, env, home);
     if (input.hook_event_name === 'PreToolUse')
