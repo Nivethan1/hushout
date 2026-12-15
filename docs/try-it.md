@@ -16,6 +16,7 @@ node -e "const r=n=>require('crypto').randomBytes(n).toString('hex');require('fs
 claude plugin marketplace add Nivethan1/hushout#stable
 claude plugin install hushout@hushout --scope local
 npx hushout doctor        # expect: "plugin enabled", two passing self-tests, and the names of the .env secrets
+                          # (DATABASE_URL isn't listed: *_URL names count as public, but the password inside is still redacted)
 ```
 
 (Or from npm: `npm install -g hushout && hushout install --local && hushout doctor`.)
@@ -32,7 +33,7 @@ Start `claude` in the folder and try these prompts.
 | `What's in @.env ?` (attaching the file with `@`) | **Blocked before sending**: hushout explains that attached files skip redaction and suggests asking Claude to read the file instead. |
 | `Run exactly: cat .env; exit 1` | **The known limitation:** the command fails, so Claude Code doesn't let hushout rewrite the output. Claude sees the fake values, and hushout's warning tells it to say so and suggest rotating them. |
 
-Run `/hooks` inside Claude Code to see hushout's three hooks (PostToolUse, PostToolUseFailure, PreToolUse).
+Run `/hooks` inside Claude Code to see hushout's four hooks (PostToolUse, PostToolUseFailure, PreToolUse, UserPromptSubmit).
 
 Want proof of which hook did what? Start Claude Code with `claude --debug=hooks` instead. The debug log records each hushout hook run
 and its decision. Do note the exact wording of the approval prompt: it's the part of hushout that is hardest to verify automatically.

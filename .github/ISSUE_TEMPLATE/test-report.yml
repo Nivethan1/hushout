@@ -20,7 +20,7 @@ body:
     id: versions
     attributes:
       label: Claude Code, Node and hushout versions
-      description: "`claude --version`, `node --version`, `npx hushout --version`"
+      description: "`claude --version`, `node --version`, `npx hushout --version`, and your shell (zsh, bash, PowerShell…)"
     validations:
       required: true
   - type: dropdown
