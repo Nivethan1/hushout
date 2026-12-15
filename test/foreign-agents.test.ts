@@ -24,6 +24,7 @@ describe('identifyAgent', () => {
   const cases: [string, unknown, string][] = [
     ['Claude Code', PAYLOADS.claude(s, cwd), 'claude'],
     ['Copilot via .claude/settings.json', PAYLOADS.copilotCompat(s, cwd), 'copilot'],
+    ['Copilot via .claude/settings.json, prompt', PAYLOADS.copilotCompatPrompt(s, cwd), 'copilot'],
     ['Copilot hook file', PAYLOADS.copilotNative(s, cwd), 'copilot'],
     ['Copilot hook file, prompt', PAYLOADS.copilotNativePrompt(s, cwd), 'copilot'],
     ['Codex', PAYLOADS.codex(s, cwd), 'codex'],
@@ -57,7 +58,7 @@ describe('hook with another agent’s payload', () => {
     assert.deepEqual([p.status, p.stdout, p.stderr], [0, '', '']);
   });
 
-  for (const key of ['copilotCompat', 'copilotNative', 'opencode'] as const) {
+  for (const key of ['opencode'] as const) {
     it(`${key}: a secret it can't redact gives status 2 and a warning naming the rule`, () => {
       const p = hook(PAYLOADS[key](FAKE.github, cwd));
       assert.equal(p.status, 2);
@@ -82,7 +83,7 @@ describe('hook with another agent’s payload', () => {
   }
 
   it('does not count a secret that is only in the command as exposed output', () => {
-    const p = hook({ ...PAYLOADS.copilotCompat('none', cwd), tool_input: { command: `echo ${FAKE.github} | wc -c` } });
+    const p = hook({ ...PAYLOADS.opencode('none', cwd), tool_input: { command: `echo ${FAKE.github} | wc -c` } });
     assert.equal(p.status, 1);
     assert.doesNotMatch(p.stderr, /github-token/);
   });

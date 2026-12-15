@@ -43,6 +43,7 @@ export const codex = {
     label: 'OpenAI Codex',
     attachesMentions: false,
     setup: {
+        format: 'claude',
         userFile: ({ home, env }) => join(env['CODEX_HOME'] || join(home, '.codex'), 'hooks.json'),
         projectFile: ({ cwd }) => join(cwd, '.codex', 'hooks.json'),
         events: {

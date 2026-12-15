@@ -29,10 +29,13 @@ export function identifyAgent(payload: unknown): Agent {
   ) {
     return 'codex';
   }
-  if (event === 'PostToolUse' && !('tool_response' in payload)) {
-    if (isRecord(payload['tool_result']) && 'text_result_for_llm' in payload['tool_result']) return 'copilot';
-    // Claude Code always sends a transcript path; a tool that returned nothing simply has no tool_response.
-    if (typeof transcript !== 'string') return 'unknown';
+  // Claude Code always sends a transcript path, and a tool that returned nothing simply has no tool_response. Copilot running a
+  // project's Claude Code hooks sends no transcript path, but a timestamp, and puts the output in tool_result.
+  if (!('tool_response' in payload) && typeof transcript !== 'string') {
+    if (typeof payload['timestamp'] === 'string' || (isRecord(payload['tool_result']) && 'text_result_for_llm' in payload['tool_result'])) {
+      return 'copilot';
+    }
+    if (event === 'PostToolUse') return 'unknown';
   }
   return 'claude';
 }

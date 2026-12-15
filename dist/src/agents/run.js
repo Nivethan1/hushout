@@ -10,6 +10,21 @@ export function runAgentHook(adapter, payload, env, home) {
             return undefined;
         case 'none':
             return { hits };
+        case 'failure': {
+            try {
+                redactDeep(event.error, createRedactor(collectKnownSecrets({ cwd, env, home })), hits);
+            }
+            catch {
+                return { hits, exitCode: 1, warning: `hushout: this failed ${event.tool} call could not be checked for secrets.` };
+            }
+            if (hits.size === 0)
+                return { hits };
+            const note = `hushout WARNING: the error text of this failed ${event.tool} call contained secret values (${summarize(hits)}) that could NOT ` +
+                `be redacted, because ${adapter.label} does not let hooks replace it. Do not repeat, quote, store, transmit or use them. Tell the ` +
+                'user that these credentials were exposed to the model so they can rotate them.';
+            const output = adapter.warnFailure?.(note, payload);
+            return output ? { hits, output } : { hits, warning: note, exitCode: 1 };
+        }
         case 'write':
             if (event.markers <= 0)
                 return { hits };

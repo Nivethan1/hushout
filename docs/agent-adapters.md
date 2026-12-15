@@ -37,6 +37,27 @@ the model, without trusting a model's own description. Only fake secrets are use
 agent's own hooks file, never Claude Code's settings. `doctor` runs a self-test in the agent's format and prints the known gaps.
 Not yet verified live: a hook installed this way running inside Codex, because the user has to trust it first.
 
+## Copilot CLI (1.0.127, Windows, 2026-12-15)
+
+| Hook answer | Own hook files | Via `.claude/settings.json` |
+|---|---|---|
+| `modifiedResult` (tool output) | replaces it | replaces it |
+| `hookSpecificOutput.updatedToolOutput` | not tested | ignored, **the original output is sent** |
+| `decision: block` (prompt) | blocks | blocks |
+| exit status 2 with stderr | not tested | shown to the user, **the original output is sent** |
+| exit status 1 | **the original output is sent**, no message | same |
+| timeout | **the original output is sent**, no message | not tested |
+
+Verified with hushout installed in an isolated Copilot home: shell output, failed shell commands, the file-view tool, prompts, and
+refusing to write markers. Known gaps:
+
+- **Commands that finish after the model ended its turn.** Copilot then adds the full output to the conversation by itself, without
+  running a hook. Secrets in it are **not** redacted.
+- **Errors of failed tools other than shell commands** can't be replaced, and the hook may get a shorter text than the model.
+- Prompt blocking works but GitHub's documentation doesn't promise it, so it may change.
+- Copilot keeps the original prompt text in its local session files.
+- `@file` mentions were not attached in non-interactive runs. Interactive runs are untested, so hushout blocks `@secret-file` prompts.
+
 ## Codex (0.177.4, Windows, 2026-12-15)
 
 | Hook answer to PostToolUse | What reached the model |

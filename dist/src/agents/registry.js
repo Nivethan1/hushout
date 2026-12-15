@@ -1,6 +1,7 @@
 import { codex } from './codex.js';
+import { copilot } from './copilot.js';
 /** Agents with an adapter. Claude Code is not here: it is the default and has its own path in hook.ts. */
-export const ADAPTERS = [codex];
+export const ADAPTERS = [codex, copilot];
 export function adapterFor(agent) {
     return ADAPTERS.find((a) => a.agent === agent);
 }

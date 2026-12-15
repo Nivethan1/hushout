@@ -1,6 +1,7 @@
 /** `install`, `uninstall` and `doctor` for agents with an adapter. */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { Check } from '../doctor.js';
 import { install, isHushoutCommand, uninstall } from '../install.js';
 import type { AgentAdapter, SetupContext } from './adapter.js';
@@ -24,11 +25,23 @@ export function agentHookCommand(agent: string, cli: string, node = process.exec
 }
 
 export function installAgent(adapter: AgentAdapter, file: string, command: string): 'installed' | 'updated' {
-  return install(file, command, { events: adapter.setup.events });
+  if (adapter.setup.format === 'claude') return install(file, command, { events: adapter.setup.events });
+  // Copilot reads every file in its hooks folder, so hushout has one of its own and never edits the user's.
+  const existed = existsSync(file);
+  if (existed && registered(file).size === 0) throw new Error(`${file} exists but is not hushout's; not modifying it.`);
+  const hooks = Object.fromEntries(
+    Object.entries(adapter.setup.events).map(([event, { timeout }]) => [event, [{ type: 'command', command, timeoutSec: timeout }]]),
+  );
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ version: 1, hooks }, null, 2) + '\n', 'utf8');
+  return existed ? 'updated' : 'installed';
 }
 
-export function uninstallAgent(_adapter: AgentAdapter, file: string): number {
-  return uninstall(file);
+export function uninstallAgent(adapter: AgentAdapter, file: string): number {
+  if (adapter.setup.format === 'claude') return uninstall(file);
+  const n = existsSync(file) ? [...registered(file).values()].flat().length : 0;
+  if (n) rmSync(file);
+  return n;
 }
 
 /** hushout's commands per event in a hooks file, whatever nesting the agent uses. */

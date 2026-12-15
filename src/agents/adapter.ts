@@ -11,6 +11,8 @@ import type { Agent } from './identify.js';
 export type AgentEvent =
   /** A tool finished and the model is about to see `output` (any JSON value; its shape is kept). */
   | { kind: 'output'; tool: string; output: unknown }
+  /** A tool failed and the agent does not let hooks replace its error text. */
+  | { kind: 'failure'; tool: string; error: unknown }
   | { kind: 'prompt'; prompt: string }
   /** A tool is about to write a file; `markers` is how many [REDACTED:...] markers it would add. */
   | { kind: 'write'; tool: string; markers: number }
@@ -36,6 +38,8 @@ export interface SetupContext {
 export interface AgentSetup {
   userFile(ctx: SetupContext): string;
   projectFile(ctx: SetupContext): string;
+  /** File layout: 'claude' (shared file, matcher groups) or 'copilot' (a file of hushout's own). */
+  format: 'claude' | 'copilot';
   events: HookEvents;
   /** What the user still has to do; printed after installing and by doctor. */
   next: string;
@@ -53,6 +57,8 @@ export interface AgentAdapter {
   parse(payload: Record<string, unknown>): AgentEvent;
   /** Answer that makes the model see `output` instead of the original. `note` explains the markers to the model. */
   replaceOutput(output: unknown, note: string, payload: Record<string, unknown>): object;
+  /** Tell the model that a failed call's error text contained secrets. Only for agents that report 'failure' events. */
+  warnFailure?(note: string, payload: Record<string, unknown>): object;
   blockPrompt(reason: string, payload: Record<string, unknown>): object;
   /** Let the prompt through, with a note to the model. Undefined: the agent has no way to do that. */
   warnPrompt(note: string, payload: Record<string, unknown>): object | undefined;

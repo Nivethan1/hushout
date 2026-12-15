@@ -229,12 +229,8 @@ export function runHook(input, env = process.env, home, expected = 'claude') {
     const adapter = adapterFor(agent);
     if (adapter)
         return runAgentHook(adapter, input, env, home) ?? runForeignPayload(input, 'unknown', agent, env, home);
-    if (agent !== 'claude') {
-        // Copilot honours Claude Code's `decision: block` answer for prompts, so that protection still works there.
-        const sameProtocol = agent === 'copilot' && input.hook_event_name === 'UserPromptSubmit';
-        if (!sameProtocol && input.hook_event_name !== 'PreToolUse')
-            return runForeignPayload(input, agent, expected, env, home);
-    }
+    if (agent !== 'claude')
+        return runForeignPayload(input, agent, expected, env, home);
     if (input.hook_event_name === 'UserPromptSubmit')
         return runPromptScan(input, env, home);
     if (input.hook_event_name === 'PreToolUse')

@@ -253,11 +253,7 @@ export function runHook(input: HookInput, env: NodeJS.ProcessEnv = process.env, 
   if (expected !== 'claude' && agent !== expected) return runForeignPayload(input, agent, expected, env, home);
   const adapter = adapterFor(agent);
   if (adapter) return runAgentHook(adapter, input as Record<string, unknown>, env, home) ?? runForeignPayload(input, 'unknown', agent, env, home);
-  if (agent !== 'claude') {
-    // Copilot honours Claude Code's `decision: block` answer for prompts, so that protection still works there.
-    const sameProtocol = agent === 'copilot' && input.hook_event_name === 'UserPromptSubmit';
-    if (!sameProtocol && input.hook_event_name !== 'PreToolUse') return runForeignPayload(input, agent, expected, env, home);
-  }
+  if (agent !== 'claude') return runForeignPayload(input, agent, expected, env, home);
   if (input.hook_event_name === 'UserPromptSubmit') return runPromptScan(input, env, home);
   if (input.hook_event_name === 'PreToolUse') return input.tool_name === 'Bash' ? runBashWrap(input, env, home) : runWriteGuard(input);
   if (input.hook_event_name === 'PostToolUseFailure') return runFailureHook(input, env, home);
