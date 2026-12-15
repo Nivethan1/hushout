@@ -17,17 +17,17 @@ this file: please open an issue.
 Requires Node.js 22+. No Claude Code account is needed to develop or test.
 
 ```sh
-git clone https://github.com/<you>/hushout && cd hushout
+git clone https://github.com/<you>/hushout && cd hushout   # fork on GitHub first
 npm install          # dev dependencies only (TypeScript, @types/node)
-npm test             # builds, then runs node:test (~1 s)
+npm test             # builds, then runs node:test (a few seconds)
 npm run typecheck
 ```
 
 Try the hook by hand without Claude Code:
 
 ```sh
-echo '{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_response":{"stdout":"GITHUB_TOKEN=ghp_<36 letters/digits>","stderr":""}}' \
-  | node dist/src/cli.js hook
+node -e "console.log(JSON.stringify({hook_event_name:'PostToolUse',tool_name:'Bash',tool_response:{stdout:'GITHUB_TOKEN=gh'+'p_'+'a1B2'.repeat(9),stderr:''}}))" \
+  | node dist/src/cli.js hook        # prints JSON with [REDACTED:github-token]
 ```
 
 ## Where things live
@@ -37,9 +37,10 @@ echo '{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_response":{"stdo
 | `src/rules.ts` | Regexes for known credential formats |
 | `src/secrets.ts` | Finds the *exact* secret values on this machine (`.env*`, `~/.npmrc`, env vars) |
 | `src/redact.ts` | Replaces secrets in any JSON shape, keeping the shape intact |
-| `src/hook.ts` | The Claude Code hooks: `PostToolUse` (redact), `PostToolUseFailure` (warn), `PreToolUse` (write-back guard) |
+| `src/hook.ts` | The Claude Code hooks: `PostToolUse` (redact), `PostToolUseFailure` (warn), `PreToolUse` (write-back guard), `UserPromptSubmit` (calls `src/prompt.ts`) |
 | `src/prompt.ts` | Prompt check: secret files attached with `@`, and the `HUSHOUT_PROMPT_SCAN` mode |
 | `src/wrap.ts` | Experimental, opt-in: wrap failing Bash commands that read secret sources so their output can be redacted |
+| `src/scan.ts` | `hushout scan`: counts secrets already stored in transcripts (names and counts only) |
 | `src/doctor.ts` | `hushout doctor`: installation checks and self-test |
 | `src/install.ts`, `src/cli.ts` | `hushout install` / `uninstall` / `redact` / `scan` / `doctor` |
 | `dist/src/` | Compiled output, **committed** because the Claude Code plugin runs it. Run `npm run build` and commit it with your change; CI fails if it is stale |
