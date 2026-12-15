@@ -5,6 +5,7 @@
 [![npm](https://img.shields.io/npm/v/hushout)](https://www.npmjs.com/package/hushout)
 [![CI](https://github.com/Nivethan1/hushout/actions/workflows/ci.yml/badge.svg)](https://github.com/Nivethan1/hushout/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18205/badge)](https://www.bestpractices.dev/projects/18205)
 
 hushout is a free, open-source security plugin for [Claude Code](https://code.claude.com/docs/en/hooks). It helps keep API keys,
 passwords and access tokens out of the conversation with the model.
