@@ -5,6 +5,7 @@
  * hushout's decision into the answer that agent understands. Detection, redaction and failure handling are shared (run.ts), so an
  * adapter never sees a secret it has to handle itself. Claude Code keeps its own path in hook.ts.
  */
+import type { HookEvents } from '../install.js';
 import type { Agent } from './identify.js';
 
 export type AgentEvent =
@@ -25,7 +26,25 @@ export interface Capability {
   note?: string;
 }
 
+export interface SetupContext {
+  home: string;
+  env: NodeJS.ProcessEnv;
+  cwd: string;
+}
+
+/** Where and how `hushout install --agent <name>` registers the hook. */
+export interface AgentSetup {
+  userFile(ctx: SetupContext): string;
+  projectFile(ctx: SetupContext): string;
+  events: HookEvents;
+  /** What the user still has to do; printed after installing and by doctor. */
+  next: string;
+  /** A payload for doctor's self-test: a shell command that printed `text`. */
+  sample(text: string, cwd: string): Record<string, unknown>;
+}
+
 export interface AgentAdapter {
+  setup: AgentSetup;
   agent: Exclude<Agent, 'unknown' | 'claude'>;
   label: string;
   capabilities: readonly Capability[];

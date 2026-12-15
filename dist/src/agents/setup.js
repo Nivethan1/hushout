@@ -1,0 +1,98 @@
+/** `install`, `uninstall` and `doctor` for agents with an adapter. */
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { install, isHushoutCommand, uninstall } from '../install.js';
+export function hooksFile(adapter, scope, ctx) {
+    return scope === 'project' ? adapter.setup.projectFile(ctx) : adapter.setup.userFile(ctx);
+}
+/**
+ * Hook command for agents whose shell we don't control. Windows: `node` from PATH, because a command that starts with a quoted
+ * path breaks in both `cmd /c` (it strips the outer quotes) and PowerShell (it is a string, not a command).
+ */
+export function agentHookCommand(agent, cli, node = process.execPath, platform = process.platform) {
+    const path = cli.replace(/\\/g, '/');
+    for (const p of platform === 'win32' ? [path] : [path, node]) {
+        if (/["`$\\!%\r\n]/.test(p))
+            throw new Error(`install path contains shell metacharacters (${p}); pass --command explicitly`);
+    }
+    return `${platform === 'win32' ? 'node' : `"${node}"`} "${path}" hook --agent ${agent}`;
+}
+export function installAgent(adapter, file, command) {
+    return install(file, command, { events: adapter.setup.events });
+}
+export function uninstallAgent(_adapter, file) {
+    return uninstall(file);
+}
+/** hushout's commands per event in a hooks file, whatever nesting the agent uses. */
+function registered(file) {
+    const out = new Map();
+    const hooks = JSON.parse(readFileSync(file, 'utf8'))?.hooks ?? {};
+    const commands = (v) => Array.isArray(v)
+        ? v.flatMap(commands)
+        : v && typeof v === 'object'
+            ? [...commands(v['hooks']), ...[v['command']].filter(isHushoutCommand)]
+            : [];
+    for (const [event, groups] of Object.entries(hooks)) {
+        const found = commands(groups);
+        if (found.length)
+            out.set(event, found);
+    }
+    return out;
+}
+function selfTest(adapter, cli, cwd) {
+    // Built at runtime so no token-shaped literal sits in the source.
+    const fake = 'gh' + 'p_' + 'D0ct0rSelfTest'.repeat(3).slice(0, 36);
+    const payload = adapter.setup.sample(`before\ntoken=${fake}\nafter`, cwd);
+    const t = performance.now();
+    const r = spawnSync(process.execPath, [cli, 'hook', '--agent', adapter.agent], {
+        input: JSON.stringify(payload),
+        encoding: 'utf8',
+        timeout: 20_000,
+    });
+    const ms = Math.round(performance.now() - t);
+    const ok = r.status === 0 && !r.stdout.includes(fake) && /before[\s\S]*\[REDACTED:github-token\][\s\S]*after/.test(r.stdout);
+    return ok
+        ? { level: 'ok', message: `self-test: a fake GitHub token was redacted in ${adapter.label}'s format (${ms} ms incl. Node startup)` }
+        : { level: 'fail', message: `self-test: the hook did not redact a fake GitHub token in ${adapter.label}'s format` };
+}
+export function runAgentDoctor(adapter, ctx, cli) {
+    const checks = [];
+    let installed = false;
+    for (const file of new Set([hooksFile(adapter, 'user', ctx), hooksFile(adapter, 'project', ctx)])) {
+        if (!existsSync(file))
+            continue;
+        let found;
+        try {
+            found = registered(file);
+        }
+        catch {
+            checks.push({ level: 'fail', message: `${file}: not valid JSON` });
+            continue;
+        }
+        if (found.size === 0)
+            continue;
+        installed = true;
+        const missing = Object.keys(adapter.setup.events).filter((e) => !found.has(e));
+        checks.push(missing.length
+            ? { level: 'fail', message: `${file}: missing ${missing.join(', ')}; run \`hushout install --agent ${adapter.agent}\` again` }
+            : { level: 'ok', message: `${file}: hooks installed (${[...found.keys()].join(', ')})` });
+        for (const command of new Set([...found.values()].flat())) {
+            const script = /"([^"]*cli\.js)"/.exec(command)?.[1];
+            if (script && !existsSync(script))
+                checks.push({ level: 'fail', message: `${file}: the hook points to ${script}, which no longer exists` });
+            if (!command.includes(`--agent ${adapter.agent}`)) {
+                checks.push({ level: 'fail', message: `${file}: the hook runs without \`--agent ${adapter.agent}\`; run the install command again` });
+            }
+        }
+    }
+    if (!installed)
+        checks.push({ level: 'fail', message: `hushout is not installed in ${adapter.label}: run \`hushout install --agent ${adapter.agent}\`` });
+    else
+        checks.push({ level: 'warn', message: `hushout can't see whether the hooks are active. ${adapter.setup.next}` });
+    checks.push(selfTest(adapter, cli, ctx.cwd));
+    checks.push({ level: 'warn', message: `${adapter.label} support is experimental. Observed coverage:` });
+    for (const c of adapter.capabilities) {
+        checks.push({ level: c.covered === 'yes' ? 'ok' : 'warn', message: `${c.what}: ${c.covered}${c.note ? ` (${c.note})` : ''}` });
+    }
+    return checks;
+}

@@ -3,7 +3,8 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AGENT_OPTION } from './agents/registry.js';
+import { ADAPTERS, adapterFor, AGENT_OPTION } from './agents/registry.js';
+import { agentHookCommand, hooksFile, installAgent, runAgentDoctor, uninstallAgent } from './agents/setup.js';
 import { runDoctor } from './doctor.js';
 import { readStdin, runHookText } from './hook.js';
 import { install, uninstall } from './install.js';
@@ -21,6 +22,9 @@ Usage:
       other secret sources, by running them in a subshell that always succeeds. Expect approval prompts for those commands.
   hushout uninstall [--user|--project|--local] [--settings <file>]
       Remove the hooks. Other settings are left untouched.
+  hushout install|uninstall --agent <name> [--user|--project]
+  hushout doctor --agent <name>
+      EXPERIMENTAL support for another agent (${ADAPTERS.map((a) => a.agent).join(', ')}). It has known gaps: doctor lists them.
   hushout hook [--agent <name>]
       Hook entry point. Reads the hook event JSON on stdin (used by Claude Code, the default agent).
   hushout redact [--cwd <dir>]
@@ -36,11 +40,11 @@ function arg(args, name) {
 }
 /** Options each command accepts: `true` takes a value, `false` is a flag. Commands not listed take no options. */
 const OPTIONS = {
-    install: { '--user': false, '--project': false, '--local': false, '--settings': true, '--command': true, '--wrap-secret-commands': false },
-    uninstall: { '--user': false, '--project': false, '--local': false, '--settings': true },
+    install: { '--user': false, '--project': false, '--local': false, '--settings': true, '--command': true, '--wrap-secret-commands': false, '--agent': true },
+    uninstall: { '--user': false, '--project': false, '--local': false, '--settings': true, '--agent': true },
     redact: { '--cwd': true },
     scan: {},
-    doctor: {},
+    doctor: { '--agent': true },
 };
 /**
  * Validate a command's arguments before it does anything. Commands that change settings must never act on a typo:
@@ -72,6 +76,14 @@ function checkArgs(cmd, args) {
     const scopes = ['--user', '--project', '--local', '--settings'].filter((s) => args.includes(s));
     if (scopes.length > 1)
         return `choose one of ${scopes.join(', ')}`;
+    const agent = arg(args, '--agent');
+    if (agent !== undefined) {
+        if (!AGENT_OPTION.includes(agent))
+            return `--agent must be one of ${AGENT_OPTION.join(', ')}`;
+        const claudeOnly = ['--local', '--settings', '--wrap-secret-commands'].find((o) => args.includes(o));
+        if (agent !== 'claude' && claudeOnly)
+            return `${claudeOnly} works only with Claude Code`;
+    }
     return undefined;
 }
 function settingsPath(args) {
@@ -100,6 +112,7 @@ function version() {
     const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
     return pkg.version;
 }
+const setupContext = () => ({ home: homedir(), env: process.env, cwd: process.cwd() });
 /** `--agent` for the hook. A bad value is an error rather than a fallback: a misconfigured hook must not look like it works. */
 function hookAgent(args) {
     if (!args.includes('--agent'))
@@ -131,15 +144,26 @@ async function main(argv) {
         }
         case 'doctor': {
             const cli = realpathSync(fileURLToPath(import.meta.url));
-            const checks = runDoctor({ cwd: process.cwd(), cli });
+            const adapter = adapterFor(arg(args, '--agent') ?? 'claude');
+            const checks = adapter ? runAgentDoctor(adapter, setupContext(), cli) : runDoctor({ cwd: process.cwd(), cli });
             const icon = { ok: 'ok  ', warn: 'warn', fail: 'FAIL' };
             for (const c of checks)
                 console.log(`[${icon[c.level]}] ${c.message}`);
             const failed = checks.filter((c) => c.level === 'fail').length;
-            console.log(failed ? `\nhushout doctor: ${failed} problem(s) found.` : '\nhushout doctor: everything looks right.');
+            const fine = adapter ? 'no setup problems found. The gaps listed above remain.' : 'everything looks right.';
+            console.log(`\nhushout doctor: ${failed ? `${failed} problem(s) found.` : fine}`);
             return failed ? 1 : 0;
         }
         case 'install': {
+            const adapter = adapterFor(arg(args, '--agent') ?? 'claude');
+            if (adapter) {
+                const file = hooksFile(adapter, args.includes('--project') ? 'project' : 'user', setupContext());
+                const command = arg(args, '--command') ?? agentHookCommand(adapter.agent, realpathSync(fileURLToPath(import.meta.url)));
+                console.log(`hushout: ${installAgent(adapter, file, command)} hooks in ${file}`);
+                console.log(`EXPERIMENTAL: ${adapter.label} support has known gaps. Run \`hushout doctor --agent ${adapter.agent}\` to see them.`);
+                console.log(adapter.setup.next);
+                return 0;
+            }
             const path = settingsPath(args);
             const wrap = args.includes('--wrap-secret-commands');
             const result = install(path, arg(args, '--command') ?? hookCommand(), { wrapSecretCommands: wrap });
@@ -150,8 +174,9 @@ async function main(argv) {
             return 0;
         }
         case 'uninstall': {
-            const path = settingsPath(args);
-            const n = uninstall(path);
+            const adapter = adapterFor(arg(args, '--agent') ?? 'claude');
+            const path = adapter ? hooksFile(adapter, args.includes('--project') ? 'project' : 'user', setupContext()) : settingsPath(args);
+            const n = adapter ? uninstallAgent(adapter, path) : uninstall(path);
             console.log(n ? `hushout: removed ${n} hook(s) from ${path}` : `hushout: no hushout hook found in ${path}`);
             return 0;
         }

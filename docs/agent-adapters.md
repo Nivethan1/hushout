@@ -31,6 +31,12 @@ agent ──payload──▶ identify.ts ──▶ adapter.parse ──▶ run.t
 Each agent runs against a local mock model that scripts one tool call and records every request. That shows exactly what would reach
 the model, without trusting a model's own description. Only fake secrets are used, in separate config directories.
 
+## Setup commands
+
+`hushout install --agent <name>`, `uninstall --agent <name>` and `doctor --agent <name>` (`src/agents/setup.ts`). They only touch the
+agent's own hooks file, never Claude Code's settings. `doctor` runs a self-test in the agent's format and prints the known gaps.
+Not yet verified live: a hook installed this way running inside Codex, because the user has to trust it first.
+
 ## Codex (0.177.4, Windows, 2026-12-15)
 
 | Hook answer to PostToolUse | What reached the model |

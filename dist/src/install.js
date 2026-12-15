@@ -58,7 +58,7 @@ function save(path, settings, backupOriginal = false) {
         copyFileSync(path, backup);
     writeFileSync(path, JSON.stringify(settings, null, 2) + '\n', 'utf8');
 }
-/** Events hushout registers, with the tools each applies to and its timeout in seconds. */
+/** Events hushout registers in Claude Code. */
 export const EVENTS = {
     PostToolUse: { matcher: '*', timeout: 30 },
     PostToolUseFailure: { matcher: '*', timeout: 30 },
@@ -96,9 +96,8 @@ export function install(path, command, opts = {}) {
     const existed = strip(settings) > 0;
     const original = !existed;
     settings.hooks ??= {};
-    for (const event of EVENT_NAMES) {
-        // Generous timeout: Claude Code discards a timed-out hook's output, which would let the original through.
-        const { matcher, timeout } = EVENTS[event];
+    for (const [event, { matcher, timeout }] of Object.entries(opts.events ?? EVENTS)) {
+        // Generous timeout: agents discard a timed-out hook's output, which would let the original through.
         (settings.hooks[event] ??= []).push({ matcher, hooks: [{ type: 'command', command, timeout }] });
     }
     if (opts.wrapSecretCommands) {

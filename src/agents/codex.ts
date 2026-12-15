@@ -8,6 +8,7 @@
  * - Output a command prints while it is still running (after about 10 s) reaches the model WITHOUT any hook.
  * - A hook that crashes or times out lets the original output through.
  */
+import { join } from 'node:path';
 import { countMarkers } from '../markers.js';
 import type { AgentAdapter, AgentEvent } from './adapter.js';
 import { isRecord } from './identify.js';
@@ -43,6 +44,26 @@ export const codex: AgentAdapter = {
   agent: 'codex',
   label: 'OpenAI Codex',
   attachesMentions: false,
+  setup: {
+    userFile: ({ home, env }) => join(env['CODEX_HOME'] || join(home, '.codex'), 'hooks.json'),
+    projectFile: ({ cwd }) => join(cwd, '.codex', 'hooks.json'),
+    events: {
+      PostToolUse: { timeout: 30 },
+      PreToolUse: { matcher: 'apply_patch', timeout: 10 },
+      UserPromptSubmit: { timeout: 10 },
+    },
+    next: 'Codex runs new hooks only after you approve them: start codex, run /hooks, and trust the hushout entries. Repeat after updates that change them.',
+    sample: (text, cwd) => ({
+      session_id: 'doctor',
+      turn_id: 'doctor',
+      transcript_path: null,
+      cwd,
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Bash',
+      tool_input: { command: 'doctor' },
+      tool_response: text,
+    }),
+  },
   capabilities: [
     { what: 'output of successful commands', covered: 'yes', note: 'Codex shows it to the model as a hook error without the exit status' },
     { what: 'output of failed commands', covered: 'yes' },
