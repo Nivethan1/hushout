@@ -262,13 +262,13 @@ shared redaction engine with a small adapter per agent. An agent counts as suppo
 | Agent | Status | Can a hook replace tool output before the model sees it? |
 |---|---|---|
 | Claude Code | **Supported** | Yes, for successful tool calls (see [Failed commands](#failed-commands)) |
-| GitHub Copilot CLI | Planned ([#18](https://github.com/Nivethan1/hushout/issues/18)) | Yes (`postToolUse` `modifiedResult`), for successful calls. Config-file hooks can't block prompts |
-| OpenAI Codex | Researching | Yes: a `PostToolUse` block replaces the result with the hook's text, including for failed Bash commands |
+| GitHub Copilot CLI | In development, not released ([#18](https://github.com/Nivethan1/hushout/issues/18)) | Yes (`postToolUse` `modifiedResult`), except for output Copilot adds by itself when a background command finishes |
+| OpenAI Codex | In development, not released | Yes: a `PostToolUse` block replaces the result with the hook's text, including for failed commands, but no hook runs for the early output of a long command |
 | Gemini CLI, Antigravity CLI | Researching | Gemini CLI: an `AfterTool` deny with a reason replaces the result. Antigravity: `overwriteResult` |
-| OpenCode | Researching | Its plugin API can rewrite tool results; the API is being rewritten |
+| OpenCode | In development, not released | Yes: a plugin can rewrite tool results and model requests; the plugin API is still changing |
 | Cursor, Devin (formerly Windsurf), Kiro | Not yet | No general output replacement (Cursor: MCP tools only) |
 
-Based on each agent's official documentation as of 2026-12-15; none of the non-Claude rows has been tested with hushout yet.
+Codex, Copilot CLI and OpenCode: observed in lab runs on Windows on 2026-12-15. The other rows are based on official documentation.
 Tracking: [#17](https://github.com/Nivethan1/hushout/issues/17).
 
 > **Copilot and Devin users: hushout does not protect you yet.** GitHub Copilot (CLI and VS Code) reads hooks from a project's
