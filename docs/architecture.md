@@ -9,6 +9,7 @@ hushout is about 1,000 lines of TypeScript with no runtime dependencies. Each fi
 | `src/redact.ts` | **Redaction engine.** `createRedactor` replaces known values (and their encoded forms), longest first, then applies the rules. `redactDeep` walks any JSON value and keeps its shape, which Claude Code requires for `updatedToolOutput`. |
 | `src/hook.ts` | **Claude Code protocol.** `runHook` handles `PostToolUse` (redact), `PostToolUseFailure` (warn) and `PreToolUse` (write-back guard; with the opt-in, Bash wrapping). Fails closed if redaction throws. |
 | `src/agents/identify.ts` | **Which agent sent this?** Recognises Copilot and Codex payloads so the Claude Code hook warns instead of silently doing nothing. Anything that could be Claude Code stays Claude Code. |
+| `src/agents/` (rest) | **Adapters for other agents** (experimental). See [agent-adapters.md](agent-adapters.md). |
 | `src/prompt.ts` | **UserPromptSubmit.** Finds secret files attached with `@` and reads `HUSHOUT_PROMPT_SCAN`. The hook blocks (or warns about) prompts with secret values or such files. |
 | `src/wrap.ts` | **Experimental Bash wrapping.** Decides which commands mention a secret source and rewrites them into an always-succeeding subshell that reports the real exit status. Off unless `HUSHOUT_WRAP_SECRET_COMMANDS=1`. |
 | `src/install.ts` | Adds and removes hushout's hooks in a `settings.json`, idempotently, keeping everything else. |

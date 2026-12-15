@@ -1,0 +1,41 @@
+/**
+ * What hushout needs to know about a coding agent other than Claude Code.
+ *
+ * An adapter only translates: `parse` turns the agent's hook payload into one of a few events, and the other functions turn
+ * hushout's decision into the answer that agent understands. Detection, redaction and failure handling are shared (run.ts), so an
+ * adapter never sees a secret it has to handle itself. Claude Code keeps its own path in hook.ts.
+ */
+import type { Agent } from './identify.js';
+
+export type AgentEvent =
+  /** A tool finished and the model is about to see `output` (any JSON value; its shape is kept). */
+  | { kind: 'output'; tool: string; output: unknown }
+  | { kind: 'prompt'; prompt: string }
+  /** A tool is about to write a file; `markers` is how many [REDACTED:...] markers it would add. */
+  | { kind: 'write'; tool: string; markers: number }
+  /** Known event, nothing to protect. */
+  | { kind: 'none' }
+  /** Tool output in a shape this adapter doesn't know. hushout warns instead of passing it silently. */
+  | { kind: 'unrecognised' };
+
+/** Reported by `hushout doctor --agent <name>`. Only claim what a live test has shown. */
+export interface Capability {
+  what: string;
+  covered: 'yes' | 'partly' | 'no';
+  note?: string;
+}
+
+export interface AgentAdapter {
+  agent: Exclude<Agent, 'unknown' | 'claude'>;
+  label: string;
+  capabilities: readonly Capability[];
+  /** Does the agent itself add the content of `@file` mentions to the prompt (so no tool hook sees it)? */
+  attachesMentions: boolean;
+  parse(payload: Record<string, unknown>): AgentEvent;
+  /** Answer that makes the model see `output` instead of the original. `note` explains the markers to the model. */
+  replaceOutput(output: unknown, note: string, payload: Record<string, unknown>): object;
+  blockPrompt(reason: string, payload: Record<string, unknown>): object;
+  /** Let the prompt through, with a note to the model. Undefined: the agent has no way to do that. */
+  warnPrompt(note: string, payload: Record<string, unknown>): object | undefined;
+  stopWrite(reason: string, payload: Record<string, unknown>): object;
+}

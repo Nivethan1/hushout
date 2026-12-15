@@ -3,6 +3,8 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Agent } from './agents/identify.js';
+import { AGENT_OPTION } from './agents/registry.js';
 import { runDoctor } from './doctor.js';
 import { readStdin, runHookText } from './hook.js';
 import { install, uninstall } from './install.js';
@@ -21,8 +23,8 @@ Usage:
       other secret sources, by running them in a subshell that always succeeds. Expect approval prompts for those commands.
   hushout uninstall [--user|--project|--local] [--settings <file>]
       Remove the hooks. Other settings are left untouched.
-  hushout hook
-      Hook entry point. Reads the hook event JSON on stdin (used by Claude Code).
+  hushout hook [--agent <name>]
+      Hook entry point. Reads the hook event JSON on stdin (used by Claude Code, the default agent).
   hushout redact [--cwd <dir>]
       Redact stdin to stdout using the same rules. Handy for testing or piping logs.
   hushout scan [<dir>]
@@ -99,6 +101,14 @@ function version(): string {
   return pkg.version;
 }
 
+/** `--agent` for the hook. A bad value is an error rather than a fallback: a misconfigured hook must not look like it works. */
+function hookAgent(args: string[]): Agent {
+  if (!args.includes('--agent')) return 'claude';
+  const name = arg(args, '--agent') ?? '';
+  if (!AGENT_OPTION.includes(name)) throw new Error(`--agent must be one of ${AGENT_OPTION.join(', ')}. Nothing was checked or redacted.`);
+  return name as Agent;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...args] = argv;
   if (cmd !== undefined && cmd !== 'hook' && (args.includes('--help') || args.includes('-h'))) {
@@ -112,7 +122,7 @@ async function main(argv: string[]): Promise<number> {
   }
   switch (cmd) {
     case 'hook': {
-      const { output, warning, exitCode } = runHookText(await readStdin());
+      const { output, warning, exitCode } = runHookText(await readStdin(), process.env, undefined, hookAgent(args));
       if (output) process.stdout.write(JSON.stringify(output));
       if (warning) process.stderr.write(warning + '\n');
       return exitCode ?? 0;

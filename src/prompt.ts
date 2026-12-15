@@ -13,7 +13,8 @@
  * Mode, from HUSHOUT_PROMPT_SCAN: "block" (default), "warn" (send it, tell the model not to repeat it) or "off".
  */
 import { basename } from 'node:path';
-import { ENV_FILE, TEMPLATE_FILE } from './secrets.js';
+import { createRedactor, redactDeep, type Hits } from './redact.js';
+import { collectKnownSecrets, ENV_FILE, TEMPLATE_FILE } from './secrets.js';
 
 export type PromptScanMode = 'block' | 'warn' | 'off';
 
@@ -45,4 +46,25 @@ export function secretFileMentions(prompt: string): string[] {
     if (p && isSecretFile(p)) out.push(p);
   }
   return [...new Set(out)];
+}
+
+export interface PromptScan {
+  mode: PromptScanMode;
+  /** Rules and variable names found in the prompt text. */
+  hits: Hits;
+  /** Secret files mentioned with `@`. */
+  files: string[];
+}
+
+/** Shared by every agent: what a prompt would leak. Empty when scanning is off. */
+export function scanPrompt(prompt: string, cwd: string, env: NodeJS.ProcessEnv, home?: string): PromptScan {
+  const mode = promptScanMode(env);
+  const hits: Hits = new Map();
+  if (mode === 'off') return { mode, hits, files: [] };
+  try {
+    redactDeep(prompt, createRedactor(collectKnownSecrets({ cwd, env, home })), hits);
+  } catch {
+    /* the @-file check still applies */
+  }
+  return { mode, hits, files: secretFileMentions(prompt) };
 }

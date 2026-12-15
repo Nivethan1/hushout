@@ -13,7 +13,8 @@
  * Mode, from HUSHOUT_PROMPT_SCAN: "block" (default), "warn" (send it, tell the model not to repeat it) or "off".
  */
 import { basename } from 'node:path';
-import { ENV_FILE, TEMPLATE_FILE } from './secrets.js';
+import { createRedactor, redactDeep } from './redact.js';
+import { collectKnownSecrets, ENV_FILE, TEMPLATE_FILE } from './secrets.js';
 export function promptScanMode(env) {
     const v = (env['HUSHOUT_PROMPT_SCAN'] ?? '').trim().toLowerCase();
     return v === 'warn' || v === 'off' ? v : 'block';
@@ -45,4 +46,18 @@ export function secretFileMentions(prompt) {
             out.push(p);
     }
     return [...new Set(out)];
+}
+/** Shared by every agent: what a prompt would leak. Empty when scanning is off. */
+export function scanPrompt(prompt, cwd, env, home) {
+    const mode = promptScanMode(env);
+    const hits = new Map();
+    if (mode === 'off')
+        return { mode, hits, files: [] };
+    try {
+        redactDeep(prompt, createRedactor(collectKnownSecrets({ cwd, env, home })), hits);
+    }
+    catch {
+        /* the @-file check still applies */
+    }
+    return { mode, hits, files: secretFileMentions(prompt) };
 }

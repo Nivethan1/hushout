@@ -12,6 +12,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
   output contains a secret it could not redact, status 1 otherwise. A warning does not hide the output. hushout still supports Claude
   Code only.
 
+### Added
+- **Experimental, not a supported integration:** an adapter layer for other agents (`hushout hook --agent <name>`) and a first adapter
+  for OpenAI Codex. Claude Code behaviour is unchanged. Limits: [docs/agent-adapters.md](docs/agent-adapters.md).
+
 ### Changed
 - Invalid hook input now exits with status 1 instead of 0, so Claude Code shows the warning. It still never blocks a tool call.
 

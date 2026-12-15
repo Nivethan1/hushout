@@ -57,7 +57,7 @@ describe('hook with another agent’s payload', () => {
     assert.deepEqual([p.status, p.stdout, p.stderr], [0, '', '']);
   });
 
-  for (const key of ['copilotCompat', 'copilotNative', 'codex', 'opencode'] as const) {
+  for (const key of ['copilotCompat', 'copilotNative', 'opencode'] as const) {
     it(`${key}: a secret it can't redact gives status 2 and a warning naming the rule`, () => {
       const p = hook(PAYLOADS[key](FAKE.github, cwd));
       assert.equal(p.status, 2);

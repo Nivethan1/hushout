@@ -13,9 +13,12 @@
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { identifyAgent, isRecord, type Agent } from './agents/identify.js';
+import { adapterFor } from './agents/registry.js';
+import { runAgentHook } from './agents/run.js';
+import { countMarkers } from './markers.js';
 import { createRedactor, redactDeep, summarize, withholdDeep, type Hits } from './redact.js';
 import { collectKnownSecrets } from './secrets.js';
-import { promptScanMode, secretFileMentions } from './prompt.js';
+import { scanPrompt } from './prompt.js';
 import { wrapCommand } from './wrap.js';
 
 export interface HookInput {
@@ -68,9 +71,6 @@ export interface HookResult {
   /** Exit status for the hook process (default 0). */
   exitCode?: number;
 }
-
-const MARKER_RE = /\[REDACTED:[A-Za-z0-9:_.-]+\]/g;
-const countMarkers = (s: unknown) => (typeof s === 'string' ? (s.match(MARKER_RE)?.length ?? 0) : 0);
 
 function readExisting(path: unknown, cwd: string | undefined): string {
   if (typeof path !== 'string') return '';
@@ -150,15 +150,8 @@ function runBashWrap(input: HookInput, env: NodeJS.ProcessEnv, home?: string): H
 
 /** UserPromptSubmit: see src/prompt.ts. Messages name rules and files, never values. */
 function runPromptScan(input: HookInput, env: NodeJS.ProcessEnv, home?: string): HookResult {
-  const hits: Hits = new Map();
-  const mode = promptScanMode(env);
-  if (mode === 'off' || typeof input.prompt !== 'string') return { hits };
-  const files = secretFileMentions(input.prompt);
-  try {
-    redactDeep(input.prompt, createRedactor(collectKnownSecrets({ cwd: input.cwd ?? process.cwd(), env, home })), hits);
-  } catch {
-    /* the @-file check still applies */
-  }
+  if (typeof input.prompt !== 'string') return { hits: new Map() };
+  const { mode, hits, files } = scanPrompt(input.prompt, input.cwd ?? process.cwd(), env, home);
   if (hits.size === 0 && files.length === 0) return { hits };
   const what = [
     hits.size ? `what looks like a secret value (${summarize(hits)})` : '',
@@ -202,13 +195,13 @@ const AGENT_NAMES: Record<Agent, string> = {
 };
 
 /**
- * A payload from another agent reached the Claude Code hook. hushout can't redact it, and must not look as if it had.
+ * A payload reached a hook that can't answer it: another agent's, or a format that changed. hushout can't redact it, and must not look as if it had.
  *
  * Exit status, from live runs: 2 is the only one whose message both Copilot CLI (shown to the user) and Codex (replaces the
  * output) surface, so it is used when a secret was found. Printing a warning does NOT hide the output in Copilot.
  * Without a secret the status is 1, which never changes what the agent does with the output.
  */
-function runForeignPayload(input: HookInput, agent: Agent, env: NodeJS.ProcessEnv, home?: string): HookResult {
+function runForeignPayload(input: HookInput, agent: Agent, expected: Agent, env: NodeJS.ProcessEnv, home?: string): HookResult {
   const hits: Hits = new Map();
   const { tool_input: _call, toolArgs: _args, ...rest } = input as Record<string, unknown>;
   const isToolOutput = input.hook_event_name === 'PostToolUse' || 'toolResult' in rest || 'result' in rest;
@@ -219,7 +212,7 @@ function runForeignPayload(input: HookInput, agent: Agent, env: NodeJS.ProcessEn
   } catch {
     scanned = false;
   }
-  const who = `hushout: this hook data came from ${AGENT_NAMES[agent]}, not Claude Code, so hushout could NOT redact it.`;
+  const who = `hushout: this hook data came from ${AGENT_NAMES[agent]}, not ${AGENT_NAMES[expected]}, so hushout could NOT redact it.`;
   if (hits.size === 0 && scanned) {
     return { hits, exitCode: 1, warning: `${who} Do not rely on hushout in this agent.` };
   }
@@ -240,23 +233,30 @@ const MALFORMED: HookResult = {
 };
 
 /** Parse the raw hook input and run the hook. Never echoes the input: it may contain secrets. */
-export function runHookText(raw: string, env: NodeJS.ProcessEnv = process.env, home?: string): HookResult {
+export function runHookText(raw: string, env: NodeJS.ProcessEnv = process.env, home?: string, expected: Agent = 'claude'): HookResult {
   let input: unknown;
   try {
     input = JSON.parse(raw);
   } catch {
     return MALFORMED;
   }
-  return isRecord(input) ? runHook(input, env, home) : MALFORMED;
+  return isRecord(input) ? runHook(input, env, home, expected) : MALFORMED;
 }
 
-export function runHook(input: HookInput, env: NodeJS.ProcessEnv = process.env, home?: string): HookResult {
+/**
+ * `expected` is the agent named with `--agent`. It matters when an agent changes its format: without it the payload would be taken
+ * for Claude Code's and answered in a way the agent ignores; with it, hushout notices and warns.
+ */
+export function runHook(input: HookInput, env: NodeJS.ProcessEnv = process.env, home?: string, expected: Agent = 'claude'): HookResult {
   const hits: Hits = new Map();
   const agent = identifyAgent(input);
+  if (expected !== 'claude' && agent !== expected) return runForeignPayload(input, agent, expected, env, home);
+  const adapter = adapterFor(agent);
+  if (adapter) return runAgentHook(adapter, input as Record<string, unknown>, env, home) ?? runForeignPayload(input, 'unknown', agent, env, home);
   if (agent !== 'claude') {
-    // Copilot and Codex honour Claude Code's `decision: block` answer for prompts, so that protection still works there.
-    const sameProtocol = agent !== 'unknown' && input.hook_event_name === 'UserPromptSubmit';
-    if (!sameProtocol && input.hook_event_name !== 'PreToolUse') return runForeignPayload(input, agent, env, home);
+    // Copilot honours Claude Code's `decision: block` answer for prompts, so that protection still works there.
+    const sameProtocol = agent === 'copilot' && input.hook_event_name === 'UserPromptSubmit';
+    if (!sameProtocol && input.hook_event_name !== 'PreToolUse') return runForeignPayload(input, agent, expected, env, home);
   }
   if (input.hook_event_name === 'UserPromptSubmit') return runPromptScan(input, env, home);
   if (input.hook_event_name === 'PreToolUse') return input.tool_name === 'Bash' ? runBashWrap(input, env, home) : runWriteGuard(input);
