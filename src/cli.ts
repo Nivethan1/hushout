@@ -4,8 +4,8 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Agent } from './agents/identify.js';
-import { ADAPTERS, adapterFor, AGENT_OPTION } from './agents/registry.js';
-import { agentHookCommand, hooksFile, installAgent, runAgentDoctor, uninstallAgent } from './agents/setup.js';
+import { ADAPTERS, agentInfo, AGENTS } from './agents/registry.js';
+import { hooksFile, installAgent, runAgentDoctor, uninstallAgent } from './agents/setup.js';
 import { runDoctor, type Check } from './doctor.js';
 import { readStdin, runHookText } from './hook.js';
 import { install, uninstall } from './install.js';
@@ -26,7 +26,7 @@ Usage:
       Remove the hooks. Other settings are left untouched.
   hushout install|uninstall --agent <name> [--user|--project]
   hushout doctor --agent <name>
-      EXPERIMENTAL support for another agent (${ADAPTERS.map((a) => a.agent).join(', ')}). It has known gaps: doctor lists them.
+      EXPERIMENTAL support for another agent (${AGENTS.map((a) => a.agent).join(', ')}). It has known gaps: doctor lists them.
   hushout hook [--agent <name>]
       Hook entry point. Reads the hook event JSON on stdin (used by Claude Code, the default agent).
   hushout redact [--cwd <dir>]
@@ -78,7 +78,8 @@ function checkArgs(cmd: string, args: string[]): string | undefined {
   if (scopes.length > 1) return `choose one of ${scopes.join(', ')}`;
   const agent = arg(args, '--agent');
   if (agent !== undefined) {
-    if (!AGENT_OPTION.includes(agent)) return `--agent must be one of ${AGENT_OPTION.join(', ')}`;
+    const names = ['claude', ...AGENTS.map((a) => a.agent)];
+    if (!names.includes(agent)) return `--agent must be one of ${names.join(', ')}`;
     const claudeOnly = ['--local', '--settings', '--wrap-secret-commands'].find((o) => args.includes(o));
     if (agent !== 'claude' && claudeOnly) return `${claudeOnly} works only with Claude Code`;
   }
@@ -117,7 +118,8 @@ const setupContext = () => ({ home: homedir(), env: process.env, cwd: process.cw
 function hookAgent(args: string[]): Agent {
   if (!args.includes('--agent')) return 'claude';
   const name = arg(args, '--agent') ?? '';
-  if (!AGENT_OPTION.includes(name)) throw new Error(`--agent must be one of ${AGENT_OPTION.join(', ')}. Nothing was checked or redacted.`);
+  const names = ['claude', ...ADAPTERS.map((a) => a.agent)];
+  if (!names.includes(name)) throw new Error(`--agent must be one of ${names.join(', ')}. Nothing was checked or redacted.`);
   return name as Agent;
 }
 
@@ -141,8 +143,8 @@ async function main(argv: string[]): Promise<number> {
     }
     case 'doctor': {
       const cli = realpathSync(fileURLToPath(import.meta.url));
-      const adapter = adapterFor(arg(args, '--agent') ?? 'claude');
-      const checks: Check[] = adapter ? runAgentDoctor(adapter, setupContext(), cli) : runDoctor({ cwd: process.cwd(), cli });
+      const adapter = agentInfo(arg(args, '--agent'));
+      const checks: Check[] = adapter ? await runAgentDoctor(adapter, setupContext(), cli) : runDoctor({ cwd: process.cwd(), cli });
       const icon = { ok: 'ok  ', warn: 'warn', fail: 'FAIL' } as const;
       for (const c of checks) console.log(`[${icon[c.level]}] ${c.message}`);
       const failed = checks.filter((c) => c.level === 'fail').length;
@@ -151,11 +153,11 @@ async function main(argv: string[]): Promise<number> {
       return failed ? 1 : 0;
     }
     case 'install': {
-      const adapter = adapterFor(arg(args, '--agent') ?? 'claude');
+      const adapter = agentInfo(arg(args, '--agent'));
       if (adapter) {
         const file = hooksFile(adapter, args.includes('--project') ? 'project' : 'user', setupContext());
-        const command = arg(args, '--command') ?? agentHookCommand(adapter.agent, realpathSync(fileURLToPath(import.meta.url)));
-        console.log(`hushout: ${installAgent(adapter, file, command)} hooks in ${file}`);
+        const cli = realpathSync(fileURLToPath(import.meta.url));
+        console.log(`hushout: ${installAgent(adapter, file, cli, arg(args, '--command'))} hooks in ${file}`);
         console.log(`EXPERIMENTAL: ${adapter.label} support has known gaps. Run \`hushout doctor --agent ${adapter.agent}\` to see them.`);
         console.log(adapter.setup.next);
         return 0;
@@ -169,7 +171,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'uninstall': {
-      const adapter = adapterFor(arg(args, '--agent') ?? 'claude');
+      const adapter = agentInfo(arg(args, '--agent'));
       const path = adapter ? hooksFile(adapter, args.includes('--project') ? 'project' : 'user', setupContext()) : settingsPath(args);
       const n = adapter ? uninstallAgent(adapter, path) : uninstall(path);
       console.log(n ? `hushout: removed ${n} hook(s) from ${path}` : `hushout: no hushout hook found in ${path}`);

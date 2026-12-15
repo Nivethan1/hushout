@@ -1,14 +1,16 @@
 /** `install`, `uninstall` and `doctor` for agents with an adapter. */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { Check } from '../doctor.js';
 import { install, isHushoutCommand, uninstall } from '../install.js';
-import type { AgentAdapter, SetupContext } from './adapter.js';
+import type { AgentInfo, HookSetup, SetupContext } from './adapter.js';
+import { createPlugin, type PluginContext } from './opencode.js';
 
 export type Scope = 'user' | 'project';
 
-export function hooksFile(adapter: AgentAdapter, scope: Scope, ctx: SetupContext): string {
+export function hooksFile(adapter: AgentInfo, scope: Scope, ctx: SetupContext): string {
   return scope === 'project' ? adapter.setup.projectFile(ctx) : adapter.setup.userFile(ctx);
 }
 
@@ -24,7 +26,44 @@ export function agentHookCommand(agent: string, cli: string, node = process.exec
   return `${platform === 'win32' ? 'node' : `"${node}"`} "${path}" hook --agent ${agent}`;
 }
 
-export function installAgent(adapter: AgentAdapter, file: string, command: string): 'installed' | 'updated' {
+const PLUGIN_HEADER = '// Written by `hushout install --agent opencode`. Remove it with `hushout uninstall --agent opencode`.';
+
+/**
+ * The file OpenCode loads. If hushout itself is gone (uninstalled, moved), output is withheld with an explanation: an import error
+ * would make OpenCode carry on without the plugin.
+ */
+function pluginStub(cli: string): string {
+  const url = JSON.stringify(pathToFileURL(join(dirname(cli), 'agents', 'opencode.js')).href);
+  return `${PLUGIN_HEADER}
+let plugin;
+try {
+  plugin = (await import(${url})).default;
+} catch {
+  const stop = async () => {
+    throw new Error('hushout could not be loaded, so this was withheld. Reinstall hushout, or delete ' + import.meta.url);
+  };
+  plugin = {
+    id: 'hushout',
+    setup: async (ctx) => {
+      await ctx.tool.hook('execute.after', stop);
+      await ctx.session.hook('context', stop);
+      await ctx.session.hook('prompt', stop);
+    },
+  };
+}
+export default plugin;
+`;
+}
+
+export function installAgent(adapter: AgentInfo, file: string, cli: string, customCommand?: string): 'installed' | 'updated' {
+  if (adapter.setup.format === 'opencode') {
+    const existed = existsSync(file);
+    if (existed && !readFileSync(file, 'utf8').startsWith(PLUGIN_HEADER)) throw new Error(`${file} exists but is not hushout's; not modifying it.`);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, pluginStub(cli), 'utf8');
+    return existed ? 'updated' : 'installed';
+  }
+  const command = customCommand ?? agentHookCommand(adapter.agent, cli);
   if (adapter.setup.format === 'claude') return install(file, command, { events: adapter.setup.events });
   // Copilot reads every file in its hooks folder, so hushout has one of its own and never edits the user's.
   const existed = existsSync(file);
@@ -37,7 +76,12 @@ export function installAgent(adapter: AgentAdapter, file: string, command: strin
   return existed ? 'updated' : 'installed';
 }
 
-export function uninstallAgent(adapter: AgentAdapter, file: string): number {
+export function uninstallAgent(adapter: AgentInfo, file: string): number {
+  if (adapter.setup.format === 'opencode') {
+    if (!existsSync(file) || !readFileSync(file, 'utf8').startsWith(PLUGIN_HEADER)) return 0;
+    rmSync(file);
+    return 1;
+  }
   if (adapter.setup.format === 'claude') return uninstall(file);
   const n = existsSync(file) ? [...registered(file).values()].flat().length : 0;
   if (n) rmSync(file);
@@ -61,28 +105,53 @@ function registered(file: string): Map<string, string[]> {
   return out;
 }
 
-function selfTest(adapter: AgentAdapter, cli: string, cwd: string): Check {
+/** Run the plugin against a fake OpenCode: register its hooks, then pass it a tool result. */
+async function pluginSelfTest(text: string, cwd: string): Promise<string> {
+  const hooks = new Map<string, (e: Record<string, unknown>) => Promise<void>>();
+  const hook = (name: string, fn: (e: Record<string, unknown>) => Promise<void>) => void hooks.set(name, fn);
+  const ctx: PluginContext = { location: { directory: cwd }, tool: { hook }, session: { hook } };
+  await createPlugin().setup(ctx);
+  const event: Record<string, unknown> = { tool: 'shell', status: 'completed', result: { content: [{ type: 'text', text }] } };
+  await hooks.get('execute.after')?.(event);
+  return JSON.stringify(event['result']);
+}
+
+async function selfTest(adapter: AgentInfo, cli: string, cwd: string): Promise<Check> {
   // Built at runtime so no token-shaped literal sits in the source.
   const fake = 'gh' + 'p_' + 'D0ct0rSelfTest'.repeat(3).slice(0, 36);
-  const payload = adapter.setup.sample(`before\ntoken=${fake}\nafter`, cwd);
+  const text = `before\ntoken=${fake}\nafter`;
   const t = performance.now();
-  const r = spawnSync(process.execPath, [cli, 'hook', '--agent', adapter.agent], {
-    input: JSON.stringify(payload),
-    encoding: 'utf8',
-    timeout: 20_000,
-  });
+  const answer = adapter.setup.format === 'opencode' ? await pluginSelfTest(text, cwd) : hookSelfTest(adapter.setup, adapter.agent, cli, text, cwd);
   const ms = Math.round(performance.now() - t);
-  const ok = r.status === 0 && !r.stdout.includes(fake) && /before[\s\S]*\[REDACTED:github-token\][\s\S]*after/.test(r.stdout);
+  const ok = !answer.includes(fake) && /before[\s\S]*\[REDACTED:github-token\][\s\S]*after/.test(answer);
   return ok
-    ? { level: 'ok', message: `self-test: a fake GitHub token was redacted in ${adapter.label}'s format (${ms} ms incl. Node startup)` }
+    ? { level: 'ok', message: `self-test: a fake GitHub token was redacted in ${adapter.label}'s format (${ms} ms)` }
     : { level: 'fail', message: `self-test: the hook did not redact a fake GitHub token in ${adapter.label}'s format` };
 }
 
-export function runAgentDoctor(adapter: AgentAdapter, ctx: SetupContext, cli: string): Check[] {
+function hookSelfTest(setup: HookSetup, agent: string, cli: string, text: string, cwd: string): string {
+  const r = spawnSync(process.execPath, [cli, 'hook', '--agent', agent], {
+    input: JSON.stringify(setup.sample(text, cwd)),
+    encoding: 'utf8',
+    timeout: 20_000,
+  });
+  return r.status === 0 ? r.stdout : '';
+}
+
+export async function runAgentDoctor(adapter: AgentInfo, ctx: SetupContext, cli: string): Promise<Check[]> {
   const checks: Check[] = [];
   let installed = false;
   for (const file of new Set([hooksFile(adapter, 'user', ctx), hooksFile(adapter, 'project', ctx)])) {
     if (!existsSync(file)) continue;
+    if (adapter.setup.format === 'opencode') {
+      installed = true;
+      checks.push(
+        readFileSync(file, 'utf8') === pluginStub(cli)
+          ? { level: 'ok', message: `${file}: plugin installed` }
+          : { level: 'fail', message: `${file}: not the plugin this hushout writes (moved or updated?); run \`hushout install --agent opencode\` again` },
+      );
+      continue;
+    }
     let found: Map<string, string[]>;
     try {
       found = registered(file);
@@ -107,8 +176,8 @@ export function runAgentDoctor(adapter: AgentAdapter, ctx: SetupContext, cli: st
     }
   }
   if (!installed) checks.push({ level: 'fail', message: `hushout is not installed in ${adapter.label}: run \`hushout install --agent ${adapter.agent}\`` });
-  else checks.push({ level: 'warn', message: `hushout can't see whether the hooks are active. ${adapter.setup.next}` });
-  checks.push(selfTest(adapter, cli, ctx.cwd));
+  else checks.push({ level: 'warn', message: `hushout can't see whether it is active. ${adapter.setup.next}` });
+  checks.push(await selfTest(adapter, cli, ctx.cwd));
   checks.push({ level: 'warn', message: `${adapter.label} support is experimental. Observed coverage:` });
   for (const c of adapter.capabilities) {
     checks.push({ level: c.covered === 'yes' ? 'ok' : 'warn', message: `${c.what}: ${c.covered}${c.note ? ` (${c.note})` : ''}` });

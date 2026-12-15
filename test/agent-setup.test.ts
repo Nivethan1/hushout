@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ADAPTERS } from '../src/agents/registry.js';
+import { AGENTS } from '../src/agents/registry.js';
 import { agentHookCommand, hooksFile } from '../src/agents/setup.js';
 
 const CLI = resolve(fileURLToPath(import.meta.url), '../../src/cli.js');
@@ -16,12 +16,12 @@ function sandbox() {
   const cwd = join(home, 'project');
   mkdirSync(cwd);
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
-  for (const k of ['CODEX_HOME', 'COPILOT_HOME']) delete env[k];
+  for (const k of ['CODEX_HOME', 'COPILOT_HOME', 'OPENCODE_CONFIG_DIR', 'XDG_CONFIG_HOME']) delete env[k];
   const cli = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args], { cwd, env, encoding: 'utf8' });
   return { home, cwd, env, cli };
 }
 
-for (const adapter of ADAPTERS) {
+for (const adapter of AGENTS) {
   const name = adapter.agent;
   describe(`install --agent ${name}`, () => {
     for (const scope of ['user', 'project'] as const) {
@@ -32,8 +32,10 @@ for (const adapter of ADAPTERS) {
         assert.equal(first.status, 0, first.stderr);
         assert.match(first.stdout, /EXPERIMENTAL/);
         const text = readFileSync(file, 'utf8');
-        for (const event of Object.keys(adapter.setup.events)) assert.ok(JSON.parse(text).hooks[event], event);
-        assert.match(text, new RegExp(`hook --agent ${name}`));
+        if (adapter.setup.format !== 'opencode') {
+          for (const event of Object.keys(adapter.setup.events)) assert.ok(JSON.parse(text).hooks[event], event);
+          assert.match(text, new RegExp(`hook --agent ${name}`));
+        }
 
         assert.match(s.cli('install', '--agent', name, `--${scope}`).stdout, /updated/);
         assert.equal(readFileSync(file, 'utf8'), text, 'installing twice changes nothing');
@@ -68,10 +70,10 @@ for (const adapter of ADAPTERS) {
       const s = sandbox();
       const file = hooksFile(adapter, 'user', { home: s.home, env: {}, cwd: s.cwd });
       s.cli('install', '--agent', name);
-      writeFileSync(file, readFileSync(file, 'utf8').replaceAll(CLI.replace(/\\/g, '/'), '/gone/hushout/cli.js'));
+      writeFileSync(file, readFileSync(file, 'utf8').replaceAll(dirname(CLI).replace(/\\/g, '/'), '/gone/hushout'));
       const d = s.cli('doctor', '--agent', name);
       assert.equal(d.status, 1);
-      assert.match(d.stdout, /no longer exists/);
+      assert.match(d.stdout, /no longer exists|not the plugin this hushout writes/);
     });
   });
 }
@@ -116,4 +118,18 @@ describe('agent option and hook command', () => {
     assert.throws(() => agentHookCommand('codex', '/a"; rm x/cli.js', '/n/node', 'linux'), /metacharacters/);
     assert.throws(() => agentHookCommand('codex', '/a/cli.js', '/n$(x)/node', 'linux'), /metacharacters/);
   });
+});
+
+describe('files that are not hushout’s', () => {
+  for (const [name, file] of [['copilot', '.copilot/hooks/hushout.json'], ['opencode', '.config/opencode/plugins/hushout.js']] as const) {
+    it(`${name}: install and uninstall leave a foreign ${file} alone`, () => {
+      const s = sandbox();
+      const path = join(s.home, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '{"hooks":{}}');
+      assert.equal(s.cli('install', '--agent', name).status, 1);
+      s.cli('uninstall', '--agent', name);
+      assert.equal(readFileSync(path, 'utf8'), '{"hooks":{}}');
+    });
+  }
 });

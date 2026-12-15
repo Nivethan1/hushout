@@ -38,20 +38,35 @@ export interface SetupContext {
 export interface AgentSetup {
   userFile(ctx: SetupContext): string;
   projectFile(ctx: SetupContext): string;
+  /** What the user still has to do; printed after installing and by doctor. */
+  next: string;
+}
+
+/** Agents that run a command per event. */
+export interface HookSetup extends AgentSetup {
   /** File layout: 'claude' (shared file, matcher groups) or 'copilot' (a file of hushout's own). */
   format: 'claude' | 'copilot';
   events: HookEvents;
-  /** What the user still has to do; printed after installing and by doctor. */
-  next: string;
   /** A payload for doctor's self-test: a shell command that printed `text`. */
   sample(text: string, cwd: string): Record<string, unknown>;
 }
 
-export interface AgentAdapter {
-  setup: AgentSetup;
-  agent: Exclude<Agent, 'unknown' | 'claude'>;
+/** Agents that load hushout as a plugin. */
+export interface PluginSetup extends AgentSetup {
+  format: 'opencode';
+}
+
+export interface AgentInfo {
+  /** Value of `--agent`. */
+  agent: string;
   label: string;
   capabilities: readonly Capability[];
+  setup: HookSetup | PluginSetup;
+}
+
+export interface AgentAdapter extends AgentInfo {
+  setup: HookSetup;
+  agent: Exclude<Agent, 'unknown' | 'claude'>;
   /** Does the agent itself add the content of `@file` mentions to the prompt (so no tool hook sees it)? */
   attachesMentions: boolean;
   parse(payload: Record<string, unknown>): AgentEvent;

@@ -14,7 +14,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 - **Experimental, not a supported integration:** an adapter layer for other agents (`hushout hook --agent <name>`) and adapters
-  for OpenAI Codex and GitHub Copilot CLI, with `install`, `uninstall` and `doctor --agent <name>`. Claude Code behaviour is unchanged. Limits: [docs/agent-adapters.md](docs/agent-adapters.md).
+  for OpenAI Codex, GitHub Copilot CLI and OpenCode (a plugin), with `install`, `uninstall` and `doctor --agent <name>`. Claude Code behaviour is unchanged. Limits: [docs/agent-adapters.md](docs/agent-adapters.md).
 
 ### Changed
 - Invalid hook input now exits with status 1 instead of 0, so Claude Code shows the warning. It still never blocks a tool call.

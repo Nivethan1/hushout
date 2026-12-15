@@ -37,6 +37,27 @@ the model, without trusting a model's own description. Only fake secrets are use
 agent's own hooks file, never Claude Code's settings. `doctor` runs a self-test in the agent's format and prints the known gaps.
 Not yet verified live: a hook installed this way running inside Codex, because the user has to trust it first.
 
+## OpenCode (2.5.1, Windows, 2026-12-15)
+
+OpenCode loads hushout as a plugin inside its own process (`src/agents/opencode.ts`), so it isn't a hook adapter and `hushout hook`
+doesn't accept it. The installed file only loads hushout from where it is installed. If that fails, it withholds output and prompts.
+
+| Plugin action | Effect |
+|---|---|
+| replace `result` or `error` in `execute.after` | the model sees the replacement; the exit code line is kept |
+| change `messages` in `context` | the model request is sent with the change |
+| throw in `execute.after` | the output is withheld |
+| throw in `prompt` | the prompt is not sent; the user only sees a generic error |
+
+Verified with hushout installed in an isolated configuration: shell output, stderr, failed commands, background commands and commands
+that outlive their timeout, file reads, failed reads, typed secrets, files attached with `--file`, and refusing to write markers.
+Known gaps:
+
+- OpenCode keeps raw command output in its local data folder.
+- The plugin API is new and changing. If OpenCode renames a hook, the plugin would stop protecting without an error.
+- Attachments added in the interactive interface are untested. hushout refuses prompts that attach a file with a secret-file name.
+- Tool-call arguments and reasoning are not redacted. They come from the model, which should only have seen markers.
+
 ## Copilot CLI (1.0.127, Windows, 2026-12-15)
 
 | Hook answer | Own hook files | Via `.claude/settings.json` |
