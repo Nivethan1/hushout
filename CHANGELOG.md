@@ -5,6 +5,16 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+- **hushout no longer stays silent when another agent runs its Claude Code hook.** GitHub Copilot CLI runs the hooks in a project's
+  `.claude/settings.json` but sends tool output in a different field, so hushout found nothing, printed nothing, and the model saw the
+  secret (verified on Copilot CLI 1.0.127). The hook now recognises payloads from other agents and warns: exit status 2 when the
+  output contains a secret it could not redact, status 1 otherwise. A warning does not hide the output. hushout still supports Claude
+  Code only.
+
+### Changed
+- Invalid hook input now exits with status 1 instead of 0, so Claude Code shows the warning. It still never blocks a tool call.
+
 ## [0.4.1]: 2026-12-09
 
 ### Fixed

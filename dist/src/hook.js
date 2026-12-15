@@ -12,6 +12,7 @@
  */
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
+import { identifyAgent, isRecord } from './agents/identify.js';
 import { createRedactor, redactDeep, summarize, withholdDeep } from './redact.js';
 import { collectKnownSecrets } from './secrets.js';
 import { promptScanMode, secretFileMentions } from './prompt.js';
@@ -169,8 +170,69 @@ function runPromptScan(input, env, home) {
         },
     };
 }
+const AGENT_NAMES = {
+    claude: 'Claude Code',
+    copilot: 'GitHub Copilot CLI',
+    codex: 'OpenAI Codex',
+    unknown: 'an agent hushout does not recognise',
+};
+/**
+ * A payload from another agent reached the Claude Code hook. hushout can't redact it, and must not look as if it had.
+ *
+ * Exit status, from live runs: 2 is the only one whose message both Copilot CLI (shown to the user) and Codex (replaces the
+ * output) surface, so it is used when a secret was found. Printing a warning does NOT hide the output in Copilot.
+ * Without a secret the status is 1, which never changes what the agent does with the output.
+ */
+function runForeignPayload(input, agent, env, home) {
+    const hits = new Map();
+    const { tool_input: _call, toolArgs: _args, ...rest } = input;
+    const isToolOutput = input.hook_event_name === 'PostToolUse' || 'toolResult' in rest || 'result' in rest;
+    let scanned = true;
+    try {
+        const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
+        redactDeep(rest, createRedactor(collectKnownSecrets({ cwd, env, home })), hits);
+    }
+    catch {
+        scanned = false;
+    }
+    const who = `hushout: this hook data came from ${AGENT_NAMES[agent]}, not Claude Code, so hushout could NOT redact it.`;
+    if (hits.size === 0 && scanned) {
+        return { hits, exitCode: 1, warning: `${who} Do not rely on hushout in this agent.` };
+    }
+    const found = hits.size ? `It contains secret values (${summarize(hits)})` : 'It could not be checked for secrets';
+    return {
+        hits,
+        // Only tool output: on other events status 2 would block the user's prompt or tool call.
+        exitCode: isToolOutput ? 2 : 1,
+        warning: `${who} ${found}, which the model may have seen. Rotate any real credential; do not rely on hushout in this agent.`,
+    };
+}
+const MALFORMED = {
+    hits: new Map(),
+    // Status 1, not 2: the event is unknown, and 2 could block a prompt or a tool call.
+    exitCode: 1,
+    warning: 'hushout: hook input was not a valid JSON object; nothing was checked or redacted.',
+};
+/** Parse the raw hook input and run the hook. Never echoes the input: it may contain secrets. */
+export function runHookText(raw, env = process.env, home) {
+    let input;
+    try {
+        input = JSON.parse(raw);
+    }
+    catch {
+        return MALFORMED;
+    }
+    return isRecord(input) ? runHook(input, env, home) : MALFORMED;
+}
 export function runHook(input, env = process.env, home) {
     const hits = new Map();
+    const agent = identifyAgent(input);
+    if (agent !== 'claude') {
+        // Copilot and Codex honour Claude Code's `decision: block` answer for prompts, so that protection still works there.
+        const sameProtocol = agent !== 'unknown' && input.hook_event_name === 'UserPromptSubmit';
+        if (!sameProtocol && input.hook_event_name !== 'PreToolUse')
+            return runForeignPayload(input, agent, env, home);
+    }
     if (input.hook_event_name === 'UserPromptSubmit')
         return runPromptScan(input, env, home);
     if (input.hook_event_name === 'PreToolUse')

@@ -249,9 +249,9 @@ describe('failure handling', () => {
     assert.equal(r.output, undefined);
   });
 
-  it('does not crash on invalid hook JSON and prints nothing to stdout', () => {
+  it('warns on invalid hook JSON (status 1, so the agent shows it) and prints nothing to stdout', () => {
     const p = spawnSync(process.execPath, [CLI, 'hook'], { input: '{not json', encoding: 'utf8' });
-    assert.equal(p.status, 0);
+    assert.equal(p.status, 1);
     assert.equal(p.stdout, '');
   });
 });

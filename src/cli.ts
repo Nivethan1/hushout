@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runDoctor } from './doctor.js';
-import { readStdin, runHook, type HookInput } from './hook.js';
+import { readStdin, runHookText } from './hook.js';
 import { install, uninstall } from './install.js';
 import { createRedactor, summarize, type Hits } from './redact.js';
 import { scanTranscripts } from './scan.js';
@@ -112,17 +112,10 @@ async function main(argv: string[]): Promise<number> {
   }
   switch (cmd) {
     case 'hook': {
-      const raw = await readStdin();
-      let input: HookInput;
-      try {
-        input = JSON.parse(raw);
-      } catch {
-        process.stderr.write('hushout: hook input was not valid JSON; nothing redacted\n');
-        return 0;
-      }
-      const { output } = runHook(input);
+      const { output, warning, exitCode } = runHookText(await readStdin());
       if (output) process.stdout.write(JSON.stringify(output));
-      return 0;
+      if (warning) process.stderr.write(warning + '\n');
+      return exitCode ?? 0;
     }
     case 'doctor': {
       const cli = realpathSync(fileURLToPath(import.meta.url));
