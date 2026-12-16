@@ -53,6 +53,23 @@ describe('hook with another agent’s payload', () => {
     assert.match(JSON.parse(p.stdout).hookSpecificOutput.updatedToolOutput.stdout, /\[REDACTED:github-token\]/);
   });
 
+  it('replaces secrets used only as nested object keys in tool output', () => {
+    const result = { content: [{ allowed: { [FAKE.github]: true } }] };
+    const cases = [
+      { ...PAYLOADS.claude('', cwd), tool_response: result },
+      { ...PAYLOADS.codex('', cwd), tool_response: result },
+      { ...PAYLOADS.copilotNative('', cwd), toolResult: { textResultForLlm: result } },
+      { ...PAYLOADS.copilotCompat('', cwd), tool_result: { text_result_for_llm: result } },
+    ];
+    for (const payload of cases) {
+      const p = hook(payload);
+      assert.equal(p.status, 0);
+      const answer = JSON.parse(p.stdout);
+      const replacement = answer.hookSpecificOutput?.updatedToolOutput ?? answer.reason ?? answer.modifiedResult.textResultForLlm;
+      assert.ok(JSON.stringify(replacement).includes('[REDACTED:github-token]'));
+    }
+  });
+
   it('prints nothing for a Claude Code tool that returned nothing', () => {
     const p = hook({ ...PAYLOADS.claude('x', cwd), tool_response: undefined });
     assert.deepEqual([p.status, p.stdout, p.stderr], [0, '', '']);

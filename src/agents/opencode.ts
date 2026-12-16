@@ -18,7 +18,7 @@
 import { join } from 'node:path';
 import { countMarkers } from '../markers.js';
 import { promptScanMode, secretFileMentions } from '../prompt.js';
-import { createRedactor, redactDeep, type Hits, type Redactor } from '../redact.js';
+import { createRedactor, mapFields, redactDeep, type Hits, type Redactor } from '../redact.js';
 import { collectKnownSecrets } from '../secrets.js';
 import type { AgentInfo } from './adapter.js';
 import { patchMarkers } from './codex.js';
@@ -111,7 +111,7 @@ function redactBody(body: unknown, cwd: string, env: NodeJS.ProcessEnv): unknown
     if (typeof v === 'string') return /^data:[^,\s]*;base64,/.test(v) ? v : visit(v);
     if (Array.isArray(v)) return v.map((x) => walk(x, visit));
     if (!isRecord(v) || FROM_MODEL.has(v['type'] as string) || 'thoughtSignature' in v) return v;
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, FROM_MODEL_KEYS.has(k) ? x : walk(x, visit)]));
+    return mapFields(v, visit, (k, x) => FROM_MODEL_KEYS.has(k) ? x : walk(x, visit));
   };
   const content = (o: Event, visit: (s: string) => string): Event =>
     Object.fromEntries(

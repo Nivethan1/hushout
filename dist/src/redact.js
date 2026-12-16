@@ -6,20 +6,39 @@ const PLACEHOLDER = /^(\$\{[^}]*\}|\$\(?[A-Za-z_][A-Za-z0-9_]*\)?|%[A-Za-z_]+%|<
 function bump(hits, id, n = 1) {
     hits.set(id, (hits.get(id) ?? 0) + n);
 }
+const SGR = /\x1b\[[0-9;:]*m/g;
+export function withoutColors(text) {
+    return text.includes('\x1b') ? text.replace(SGR, '') : text;
+}
+// Matches arrive in order. Map their boundaries back to the original string so unrelated colours survive.
+function colorOffsets(text) {
+    const codes = text.matchAll(SGR);
+    let next = codes.next();
+    let offset = 0;
+    return (index, start) => {
+        while (!next.done && next.value.index < index + offset + Number(start)) {
+            offset += next.value[0].length;
+            next = codes.next();
+        }
+        return index + offset;
+    };
+}
 function applyRule(text, rule, hits) {
+    const visible = withoutColors(text);
+    const raw = visible === text ? undefined : colorOffsets(text);
     rule.re.lastIndex = 0;
     let out = '';
     let last = 0;
-    for (const m of text.matchAll(rule.re)) {
+    for (const m of visible.matchAll(rule.re)) {
         const span = m.indices?.groups?.['s'];
         if (!span)
             continue;
         const [start, end] = span;
-        const secret = text.slice(start, end);
+        const secret = visible.slice(start, end);
         if (PLACEHOLDER.test(secret) || (rule.accept && !rule.accept(secret)))
             continue;
-        out += text.slice(last, start) + marker(rule.id);
-        last = end;
+        out += text.slice(last, raw ? raw(start, true) : start) + marker(rule.id);
+        last = raw ? raw(end, false) : end;
         bump(hits, rule.id);
     }
     return last === 0 ? text : out + text.slice(last);
@@ -71,8 +90,24 @@ export function createRedactor(known, rules = RULES) {
         },
     };
 }
+/** Tool output can use credentials as map keys. Keep both entries if two keys redact to the same marker. */
+export function mapFields(value, key, field) {
+    let used;
+    let suffix = 0;
+    return Object.fromEntries(Object.entries(value).map(([name, v]) => {
+        const clean = key(name);
+        let unique = clean;
+        if (clean !== name) {
+            used ??= new Set(Object.keys(value));
+            while (used.has(unique))
+                unique = clean + '#' + ++suffix;
+            used.add(unique);
+        }
+        return [unique, field(name, v)];
+    }));
+}
 /**
- * Redact every string leaf of an arbitrary JSON value, preserving its shape.
+ * Redact strings in an arbitrary JSON value, preserving its shape.
  * Tool outputs are structured (Bash: {stdout, stderr, interrupted, isImage}; MCP: content blocks),
  * and Claude Code requires a replacement to match the original shape.
  */
@@ -82,23 +117,21 @@ export function redactDeep(value, r, hits) {
     if (Array.isArray(value))
         return value.map((v) => redactDeep(v, r, hits));
     if (value && typeof value === 'object') {
-        const out = {};
-        for (const [k, v] of Object.entries(value)) {
-            // Never touch binary payloads (images are base64 and can't contain readable secrets we'd want to keep).
-            out[k] = k === 'data' && value['type'] === 'image' ? v : redactDeep(v, r, hits);
-        }
-        return out;
+        const obj = value;
+        return mapFields(obj, (k) => r.string(k, hits), (k, v) => k === 'data' && obj['type'] === 'image' && typeof v === 'string' ? v : redactDeep(v, r, hits));
     }
     return value;
 }
-/** Replace every string leaf with `message`, preserving shape. Used when failing closed. */
+// When redaction failed we cannot tell which arbitrary map keys are safe to echo.
+const OUTPUT_FIELDS = new Set(['stdout', 'stderr', 'interrupted', 'isImage', 'content', 'type', 'text', 'data', 'mimeType', 'isError']);
+/** Withhold string values and unknown field names, retaining the Bash and MCP envelope. */
 export function withholdDeep(value, message) {
     if (typeof value === 'string')
         return message;
     if (Array.isArray(value))
         return value.map((v) => withholdDeep(v, message));
     if (value && typeof value === 'object') {
-        return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withholdDeep(v, message)]));
+        return mapFields(value, (k) => OUTPUT_FIELDS.has(k) ? k : marker('withheld'), (_, v) => withholdDeep(v, message));
     }
     return value;
 }

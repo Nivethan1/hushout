@@ -34,10 +34,13 @@ export const MARKER = 'hushout';
  * invisible to `doctor` and left behind by `uninstall`.
  */
 export function isHushoutCommand(command: unknown): command is string {
-  if (typeof command !== 'string' || !/ hook\b/.test(command)) return false;
-  if (command.includes(MARKER)) return true;
-  const script = /"([^"]*[\\/]dist[\\/]src[\\/]cli\.js)"/.exec(command)?.[1];
-  if (!script || basename(script) !== 'cli.js') return false;
+  if (typeof command !== 'string') return false;
+  // Match the whole invocation. A project path, an argument or another command can also mention hushout.
+  const match = /^(?:& )?(?:(?:npx (?:-y )?)?hushout|(?:"[^"]+"|[^\s"]+) "([^"]*[\\/]cli\.js)") hook(?: --agent \w+(?: --event \w+)?)?$/.exec(command.trim());
+  if (!match) return false;
+  const script = match[1];
+  if (!script || /(?:^|[\\/])hushout[\\/](?:dist[\\/]src[\\/])?cli\.js$/.test(script)) return true;
+  if (!/[\\/]dist[\\/]src[\\/]cli\.js$/.test(script)) return false;
   try {
     const pkg = JSON.parse(readFileSync(join(dirname(script), '..', '..', 'package.json'), 'utf8'));
     return pkg?.name === MARKER;

@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.1]: 2026-12-17
+
 ### Added
 - Opaque tokens in `Authorization: Bearer …`, `x-api-key: …` and similar headers are redacted, as printed by `curl -v` or request logs.
   Before, only tokens with a known format or from `.env` were caught there.
@@ -15,6 +17,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Fixed
 - Paging cursors (`nextPageToken`, `page_token`, AWS `NextToken`) are no longer redacted as secrets. An agent could not fetch the next page
   of a list. Found while reading Gmail results with hushout on. Values known from `.env` are still redacted under any name.
+
+### Security
+Defects found by an audit with GPT-6.3 Astra (in OpenAI Codex), each reproduced separately before the fix went in. All of
+them affect 0.5.0.
+- **`hushout install` and `uninstall` could remove another tool's hook** when its command contained both `hushout` (for example in a
+  folder name) and the word `hook`. If that hook denied commands, its protection was lost. Only hushout's own commands are replaced now.
+- Secrets used as JSON property names are redacted, and text nested under an image label is checked.
+- Every password in a comma-separated list of connection URLs is redacted, not only the first.
+- Colour codes between a name and its value, or inside a token, no longer hide it.
 
 ## [0.5.0]: 2026-12-16
 

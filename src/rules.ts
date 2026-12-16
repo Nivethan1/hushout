@@ -68,7 +68,8 @@ export const RULES: readonly Rule[] = [
     // scheme://user:PASSWORD@host, or redis://:PASSWORD@host: redact only the password
     id: 'url-password',
     // Lookbehind (not \b) so a scheme can't restart inside a run like `a-b-c-…` (linear worst case).
-    re: /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:(?<s>[^\s@'"/]{3,})@[^\s'"]+/dgi,
+    // Check for a host without consuming the next URL in a comma-separated list.
+    re: /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:(?<s>[^\s@'"/]{3,})@(?=[^\s'"])/dgi,
   },
   {
     // KEY=VALUE / key: "value" where the key name says it is secret and the value looks like a credential.

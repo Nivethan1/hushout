@@ -39,6 +39,24 @@ describe('pattern rules', () => {
     assert.equal(out, 'DATABASE_URL=postgres://app_user:[REDACTED:url-password]@db.example.com:5432/app');
   });
 
+  it('matches visible credentials without changing surrounding colour codes', () => {
+    const color = '\x1b[1;32m';
+    const reset = '\x1b[0m';
+    const wrap = (s: string) => color + s + reset;
+    const line = 'Bearer ' + wrap(FAKE.custom) + ' x-api-key: ' + wrap(FAKE.custom);
+    const marker = wrap('[REDACTED:auth-header]');
+    assert.equal(red(line).out, 'Bearer ' + marker + ' x-api-key: ' + marker);
+    assert.equal(red(wrap('build passed')).out, wrap('build passed'));
+  });
+
+  it('redacts every password in a list of connection URLs without spaces', () => {
+    const first = 'redis://u:' + FAKE.dbPassword + '@a';
+    const second = 'redis://b:' + FAKE.custom + '@c';
+    const { out, hits } = red(first + ',' + second);
+    assert.equal(out, 'redis://u:[REDACTED:url-password]@a,redis://b:[REDACTED:url-password]@c');
+    assert.equal(hits.get('url-password'), 2);
+  });
+
   it('redacts secret-named assignments with credential-like values', () => {
     const { out } = red('WEBHOOK_' + 'SECRET="' + 'a1b2c3d4' + 'e5f6g7h8"');
     assert.ok(out.includes('[REDACTED:secret-assignment]'), out);
@@ -220,6 +238,14 @@ describe('cases found with the secret-redaction test table', () => {
 });
 
 describe('redactDeep', () => {
+  it('keeps distinct entries when secret keys redact to the same marker', () => {
+    const marker = '[REDACTED:github-token]';
+    const data = { [FAKE.github]: 1, [FAKE.github + 'a']: 2, [marker]: 3, ['__proto__']: true };
+    const hits: Hits = new Map();
+    assert.deepEqual(redactDeep(data, r, hits), { [marker + '#1']: 1, [marker + '#2']: 2, [marker]: 3, ['__proto__']: true });
+    assert.equal(hits.get('github-token'), 2);
+  });
+
   it('preserves the Bash output shape and non-string fields', () => {
     const resp = { stdout: `GITHUB_TOKEN=${FAKE.github}\n`, stderr: '', interrupted: false, isImage: false };
     const hits: Hits = new Map();
@@ -228,6 +254,11 @@ describe('redactDeep', () => {
     assert.equal(out.interrupted, false);
     assert.equal(out.isImage, false);
     assert.ok(!out.stdout.includes(FAKE.github));
+  });
+
+  it('checks nested text when image data is an object', () => {
+    const block = { type: 'image', data: { caption: FAKE.github } };
+    assert.deepEqual(redactDeep(block, r, new Map()), { type: 'image', data: { caption: '[REDACTED:github-token]' } });
   });
 
   it('handles MCP content blocks and leaves image data alone', () => {

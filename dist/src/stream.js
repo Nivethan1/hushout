@@ -10,7 +10,7 @@
  * Raw text is kept until its line is complete, and released text is never taken back. If later text shows that something released
  * was part of a secret, the rest of that secret is replaced.
  */
-import { knownForms } from './redact.js';
+import { knownForms, withoutColors } from './redact.js';
 const MAX_PENDING = 256 * 1024;
 /** Kept back when a long line is cut, so that the cut never falls inside the newest, possibly unfinished, text. */
 const MIN_TAIL = 8 * 1024;
@@ -28,7 +28,7 @@ const KEY_END = /-----END (?:[A-Z0-9]+ )?PRIVATE KEY(?: BLOCK)?-----/g;
 /** A name or keyword whose value may follow on the next line. Mirrors the rules that allow white space before the value. */
 const OPEN_NAME = /(?:(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY|_PAT)[A-Za-z0-9_]{0,100}(?:\\{0,3}["'])? ?(?:[:=] ?(?:\\{0,3}["'])?)?|(?:Basic|Bearer) ?|(?:api-?key|-token)["']? ?: ?["']?|"auth" ?:? ?"?) ?$/i;
 /** A secret without white space that may still be unfinished at the end of the text, however long it is already. */
-const OPEN_WORD = /(?:(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2}|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:[^\s@'"/]*|\bBearer[ \t]+[\w.~+/=-]*|(?:\bBasic\s+|"auth"\s*:\s*")[A-Za-z0-9+/]*)$/i;
+const OPEN_WORD = /(?:(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2}|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:[^\s@'"/]*@?|\bBearer[ \t]+[\w.~+/=-]*|(?:\bBasic\s+|"auth"\s*:\s*")[A-Za-z0-9+/]*)$/i;
 /** Where a word that is being dropped ends at the latest: after it, another secret may begin. */
 const WORD_END = /[\s"'`,;|<>(){}[\]]|-----BEGIN /;
 /** How many of the last lines in a row don't look like part of a key, given the count before them. */
@@ -38,6 +38,7 @@ function notKeyLines(lines, count = 0) {
     return count;
 }
 function endsWithOpenName(text) {
+    text = withoutColors(text);
     let end = text.length;
     while (end > 0 && /\s/.test(text[end - 1]))
         end--;
