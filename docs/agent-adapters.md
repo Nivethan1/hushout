@@ -1,6 +1,6 @@
 # Agent adapters: design notes
 
-hushout supports **Claude Code**. Adapters for other agents are **experimental and unreleased**; this page records how they work and
+hushout supports **Claude Code**. Adapters for other agents are **experimental**; this page records how they work and
 what has been observed, not what is promised.
 
 ## Shape

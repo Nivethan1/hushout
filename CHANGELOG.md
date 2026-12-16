@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0]: 2026-12-16
+
 ### Security
 - **hushout no longer stays silent when another agent runs its Claude Code hook.** GitHub Copilot CLI runs the hooks in a project's
   `.claude/settings.json` but sends tool output in a different field, so hushout found nothing, printed nothing, and the model saw the
@@ -15,7 +17,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - **`hushout install` on Windows now writes a hook command that Copilot CLI can start.** Copilot runs hooks through PowerShell, where the
   old command (a quoted path first) was a syntax error, so nothing was redacted there. Run `hushout install` again to update it; `doctor`
   warns about the old form. Claude Code was not affected.
-- **Documented:** with the experimental `--wrap-secret-commands`, a deny rule that names a whole compound command no longer blocks it.
+- **Removed the experimental `--wrap-secret-commands` option** (0.3.0 to 0.4.1, off by default). It rewrote a command before Claude Code
+  checked it, so a deny rule that named a whole compound command, such as `Bash(cat .env; exit 3)`, no longer blocked it. If you turned it
+  on: 0.5.0 ignores the old setting, so output of failing commands is no longer redacted; `doctor` says so, and `hushout install` cleans
+  it up. Use `hushout exec` or deny rules instead. On 0.4.1 or older, turn it off with `hushout install` without the option.
 
 ### Added
 - **Experimental, not a supported integration:** an adapter layer for other agents (`hushout hook --agent <name>`) and adapters

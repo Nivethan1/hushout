@@ -22,8 +22,8 @@ accidental exposure and documents exactly what it can't cover. There's no date. 
 
 ## Next
 
-- **Failed commands:** gather feedback on the experimental `--wrap-secret-commands` option (README), and decide whether it can
-  become a default for a narrower set of commands.
+- **Failed commands:** gather feedback on the experimental `hushout exec` (README). The older `--wrap-secret-commands` option was removed
+  in 0.5.0 because it could stop deny rules from matching.
 - **Live macOS/Linux verification** via [test reports](try-it.md).
 - **Prompt protection** ([#21](https://github.com/Nivethan1/hushout/issues/21)): shipped in 0.4.0 (blocks prompts with secrets or
   `@`-attached secret files). Next: feedback on false positives, and whether pasted images can be covered.

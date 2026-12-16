@@ -7,12 +7,11 @@ hushout is a small TypeScript program with no runtime dependencies. Each file ha
 | `src/secrets.ts` | **Collect** exact secret values: `.env*` files (cwd and up to 6 parents, templates skipped), `~/.npmrc`, `~/.pypirc`, secret-named environment variables. Decides what "looks secret" (`looksSecret`). |
 | `src/rules.ts` | **Pattern rules** for known credential formats. Each rule is a regex with the `d` flag and a named group `s` (the part replaced), plus an optional `accept` check. Every regex must stay linear-time (see below). |
 | `src/redact.ts` | **Redaction engine.** `createRedactor` replaces known values (and their encoded forms), longest first, then applies the rules. `redactDeep` walks any JSON value and keeps its shape, which Claude Code requires for `updatedToolOutput`. |
-| `src/hook.ts` | **Claude Code protocol.** `runHook` handles `PostToolUse` (redact), `PostToolUseFailure` (warn) and `PreToolUse` (write-back guard; with the opt-in, Bash wrapping). Fails closed if redaction throws. |
+| `src/hook.ts` | **Claude Code protocol.** `runHook` handles `PostToolUse` (redact), `PostToolUseFailure` (warn) and `PreToolUse` (write-back guard). Fails closed if redaction throws. |
 | `src/exec.ts`, `src/stream.ts` | **`hushout exec`** (experimental): runs a command and redacts its output as it streams. |
 | `src/agents/identify.ts` | **Which agent sent this?** Recognises Copilot and Codex payloads so they are answered in their own format, and warns about payloads it doesn't know instead of silently doing nothing. Anything that could be Claude Code stays Claude Code. |
 | `src/agents/` (rest) | **Other agents** (experimental): hook adapters for Codex and Copilot CLI, a plugin for OpenCode. See [agent-adapters.md](agent-adapters.md). |
 | `src/prompt.ts` | **UserPromptSubmit.** Finds secret files attached with `@` and reads `HUSHOUT_PROMPT_SCAN`. The hook blocks (or warns about) prompts with secret values or such files. |
-| `src/wrap.ts` | **Experimental Bash wrapping.** Decides which commands mention a secret source and rewrites them into an always-succeeding subshell that reports the real exit status. Off unless `HUSHOUT_WRAP_SECRET_COMMANDS=1`. |
 | `src/install.ts` | Adds and removes hushout's hooks in a `settings.json`, idempotently, keeping everything else. |
 | `src/doctor.ts` | `hushout doctor`: installation checks and an end-to-end self-test. |
 | `src/scan.ts` | Read-only transcript audit (counts only). |

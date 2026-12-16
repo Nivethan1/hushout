@@ -39,7 +39,6 @@ node -e "console.log(JSON.stringify({hook_event_name:'PostToolUse',tool_name:'Ba
 | `src/redact.ts` | Replaces secrets in any JSON shape, keeping the shape intact |
 | `src/hook.ts` | The Claude Code hooks: `PostToolUse` (redact), `PostToolUseFailure` (warn), `PreToolUse` (write-back guard), `UserPromptSubmit` (calls `src/prompt.ts`) |
 | `src/prompt.ts` | Prompt check: secret files attached with `@`, and the `HUSHOUT_PROMPT_SCAN` mode |
-| `src/wrap.ts` | Experimental, opt-in: wrap failing Bash commands that read secret sources so their output can be redacted |
 | `src/scan.ts` | `hushout scan`: counts secrets already stored in transcripts (names and counts only) |
 | `src/doctor.ts` | `hushout doctor`: installation checks and self-test |
 | `src/install.ts`, `src/cli.ts` | `hushout install` / `uninstall` / `redact` / `scan` / `doctor` |

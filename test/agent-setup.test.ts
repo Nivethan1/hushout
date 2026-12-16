@@ -62,7 +62,7 @@ for (const adapter of AGENTS) {
 
     it('rejects Claude-only options without changing anything', () => {
       const s = sandbox();
-      for (const extra of [['--local'], ['--settings', 'x.json'], ['--wrap-secret-commands'], ['--command', 'x hook']]) {
+      for (const extra of [['--local'], ['--settings', 'x.json'], ['--command', 'x hook']]) {
         assert.equal(s.cli('install', '--agent', name, ...extra).status, 2);
       }
       assert.deepEqual(readdirSync(s.home), ['project']);

@@ -16,7 +16,7 @@ export function agentHookCommand(agent, cli, event, node = process.execPath, pla
     const windows = platform === 'win32';
     const paths = [node, cli].map((p) => (windows ? p.replace(/\\/g, '/') : p));
     for (const p of paths) {
-        if (/["`$\\!\r\n]/.test(p))
+        if (/["\u201c-\u201e`$\\!\r\n]/.test(p))
             throw new Error(`install path contains shell metacharacters (${p})`);
     }
     return `${windows ? '& ' : ''}"${paths[0]}" "${paths[1]}" hook --agent ${agent}${event ? ` --event ${event}` : ''}`;

@@ -74,7 +74,7 @@ have passed. Without `#stable` you follow `main`, which can contain unreleased c
 | A command, file read, search, subagent or MCP tool **succeeds** and its output contains a secret | **Yes:** the secret is redacted before Claude sees it |
 | Your prompt contains a recognised secret, or attaches a secret file with `@` | **Yes:** the prompt is blocked before it's sent |
 | Claude tries to write `[REDACTED:…]` markers into a file | **Yes:** Claude Code asks you first |
-| A command **fails** (non-zero exit) and prints a secret | **No** by default: hushout can only warn ([why](#failed-commands)); an [experimental option](#failed-commands) covers commands that read secret sources |
+| A command **fails** (non-zero exit) and prints a secret | **No:** hushout can only warn ([why](#failed-commands)), unless the command was started with the experimental [`hushout exec`](#failed-commands) |
 | A secret in a format hushout doesn't know, which you never stored in a `.env` file or the environment | **No** |
 | Data that Claude Code itself records (its telemetry, a local copy of a blocked prompt) | **No** |
 
@@ -132,7 +132,6 @@ Settings are environment variables. Usually you put them in the `env` block of a
 | Setting | Values | Default |
 |---|---|---|
 | `HUSHOUT_PROMPT_SCAN` | `block`: stop prompts that contain a secret or an `@`-attached secret file · `warn`: send them, and tell Claude not to repeat the values · `off` | `block` |
-| `HUSHOUT_WRAP_SECRET_COMMANDS` | `1`: [experimental failed-command protection](#failed-commands). Set by `hushout install --wrap-secret-commands`, which also adds the Bash hook it needs | off |
 | `HUSHOUT_FAIL_OPEN` | `1`: if redaction itself errors, pass the original output through instead of withholding it | off |
 
 Custom patterns and an ignore list are planned ([#12](https://github.com/Nivethan1/hushout/issues/12)).
@@ -145,6 +144,7 @@ hushout scan [dir]                # read-only: count secrets ALREADY stored in t
                                   #   prints rule names and counts per file, never values; exits 1 if any are found
 some-command | hushout redact     # filter any text through the same rules
 hushout install | uninstall       # npm installs only, see Quick start
+hushout exec -- <command>         # experimental: run a command and redact its output while it runs, even if it fails
 ```
 
 If `scan` finds anything, **rotate those credentials.** The transcript is only a local copy; the values were already sent to the
@@ -154,8 +154,8 @@ model provider.
 
 | | |
 |---|---|
-| Automated tests | 348 tests on Windows, macOS and Linux, Node 22, 24 and 26 ([CI](https://github.com/Nivethan1/hushout/actions/workflows/ci.yml)) |
-| Live Claude Code sessions | Claude Code 2.1.337 and 2.1.339, **Windows only** so far; macOS and Linux [test reports](docs/try-it.md) are welcome |
+| Automated tests | 466 tests on Windows, macOS and Linux, Node 22, 24 and 26 ([CI](https://github.com/Nivethan1/hushout/actions/workflows/ci.yml)) |
+| Live Claude Code sessions | Claude Code 2.1.337, 2.1.339 and 2.1.348, **Windows only** so far; macOS and Linux [test reports](docs/try-it.md) are welcome |
 | Performance | about 80–100 ms per hook call including Node start-up; linear in output size, including crafted worst-case input ([benchmarks](docs/benchmarks.md)) |
 | Releases | built and published by GitHub Actions with signed npm [provenance](https://docs.npmjs.com/generating-provenance-statements) |
 
@@ -185,45 +185,21 @@ write was rejected at a prompt, but its wording wasn't recorded, so the interact
 Per the [hooks docs](https://code.claude.com/docs/en/hooks), only `PostToolUse` can replace a tool's output, and it runs only for
 calls that **succeed**. When a command fails, `PostToolUseFailure` can only add context, so hushout warns Claude not to repeat what it saw.
 
-**Experimental option** (off by default):
+**Experimental:** `hushout exec -- <command>` runs one command and redacts what it prints, so a failure doesn't matter and the exit
+status is kept. It only protects commands that are started with it. Approve each full command, never `hushout exec` as a prefix, because
+it runs whatever follows. [Limits](docs/agent-adapters.md#hushout-exec-redacting-at-the-source).
 
-```sh
-hushout install --wrap-secret-commands        # npm install; add --local or --project like any install
-```
-
-This adds a `PreToolUse` hook. It rewrites **only** Bash commands that mention a secret source:
-- `.env*` files;
-- `printenv`, `env` and `set` dumps;
-- `~/.npmrc`, `~/.pypirc`, `~/.netrc`, `~/.aws/credentials` and `~/.docker/config.json`;
-- `docker inspect`;
-- `$NAME`, where `NAME` is a secret hushout knows.
-
-Each such command runs in a subshell that always succeeds and reports the real exit status as text, so its output goes through normal redaction:
-
-```
-cat .env; exit 1   →   ( cat .env; exit 1 ) || echo "[hushout: command failed with exit status $?]"
-```
-
-Verified live on Claude Code 2.1.339 (Windows): the value never reached the model or the transcript, and Claude still reported the
-failure. The trade-offs, which are why it's off by default:
-- **More approval prompts.** Claude Code re-checks permissions on the rewritten command and can't analyse it, so allow rules like
-  `Bash(cat:*)` stop matching those commands. Headless sessions refuse them.
-- **Some deny rules stop matching.** A deny rule that names a whole compound command, such as `Bash(cat .env; exit 3)`, no longer
-  blocks that command once it is wrapped (checked on Claude Code 2.1.348). Rules for a single command, such as `Bash(cat .env*)` or
-  `Bash(cat .env)`, still block it. Don't turn this option on if you depend on deny rules for compound commands.
-- **State doesn't carry over.** `cd` and `export` inside a wrapped command don't affect later commands, and Claude Code records exit
-  status 0 (the real status is in the output).
-- **Some commands are never wrapped:** multi-line commands, heredocs, comments and background jobs. Other shells, such as the
-  PowerShell tool, aren't covered.
-- **The plugin doesn't turn it on,** because it would add hook start-up time to every Bash call. You can still run the command
-  above alongside the plugin.
+**Removed in 0.5.0:** `hushout install --wrap-secret-commands` rewrote failing Bash commands before they ran. Claude Code then checked the
+rewritten command, so a deny rule that named a whole compound command, such as `Bash(cat .env; exit 3)`, no longer blocked it. A security
+tool shouldn't weaken your own rules, and an option that rewrites commands can't rule that out. If you used it, run `hushout install`
+again to clean up the old setting.
 
 ## Limitations
 
 hushout reduces accidental exposure. It is defence-in-depth, not a sandbox, and it doesn't make it safe to keep live production
 credentials where an agent can read them.
 
-- **Failed tool calls are not redacted**, except Bash commands covered by the [experimental option](#failed-commands). Pair hushout
+- **Failed tool calls are not redacted** ([details](#failed-commands)). Pair hushout
   with deny rules that keep the agent away from secret files, e.g. Claude Code `permissions.deny` entries for `Read(./.env*)` and
   `Bash(cat .env*)`. Read rules don't cover Bash, and no Bash rule can list every way to print a file. For sandboxed Bash, Claude
   Code's `sandbox.credentials` settings can deny or mask credentials.
@@ -265,18 +241,22 @@ shared redaction engine with a small adapter per agent. An agent counts as suppo
 | Agent | Status | Can a hook replace tool output before the model sees it? |
 |---|---|---|
 | Claude Code | **Supported** | Yes, for successful tool calls (see [Failed commands](#failed-commands)) |
-| GitHub Copilot CLI | In development, not released ([#18](https://github.com/Nivethan1/hushout/issues/18)) | Yes (`postToolUse` `modifiedResult`), except for output Copilot adds by itself when a background command finishes |
-| OpenAI Codex | In development, not released | Yes: a `PostToolUse` block replaces the result with the hook's text, including for failed commands, but no hook runs for the early output of a long command |
+| GitHub Copilot CLI | Experimental, incomplete ([#18](https://github.com/Nivethan1/hushout/issues/18)) | Yes (`postToolUse` `modifiedResult`), except for output Copilot adds by itself when a background command finishes |
+| OpenAI Codex | Experimental, incomplete | Yes: a `PostToolUse` block replaces the result with the hook's text, including for failed commands, but no hook runs for the early output of a long command |
 | Gemini CLI, Antigravity CLI | Researching | Gemini CLI: an `AfterTool` deny with a reason replaces the result. Antigravity: `overwriteResult` |
-| OpenCode | In development, not released | Yes: a plugin can rewrite tool results and model requests; the plugin API is still changing |
+| OpenCode 2.x | Experimental | Yes: a plugin can rewrite tool results and model requests; the plugin API is still changing |
 | Cursor, Devin (formerly Windsurf), Kiro | Not yet | No general output replacement (Cursor: MCP tools only) |
+
+The experimental adapters are for trying out, not for relying on: they were tested on Windows only and each has known gaps, listed in
+[docs/agent-adapters.md](docs/agent-adapters.md). They need the npm install and are off until you run, for example,
+`hushout install --agent opencode`.
 
 Codex, Copilot CLI and OpenCode: observed in lab runs on Windows on 2026-12-15. The other rows are based on official documentation.
 Tracking: [#17](https://github.com/Nivethan1/hushout/issues/17).
 
 > **Other agents can run hushout's Claude Code hook without being protected by it.** GitHub Copilot (CLI and VS Code), Cursor /
-> Grok Build and Devin read hooks from `.claude/settings.json`. With hushout 0.4.1, the current release, secrets are **not redacted**
-> in any of them. Don't rely on hushout outside Claude Code.
+> Grok Build and Devin read hooks from `.claude/settings.json`. Secrets are **not redacted** in Cursor / Grok Build and Devin, nor in
+> Copilot with hushout 0.4.1 or older. Don't rely on hushout outside Claude Code.
 
 ## Help test hushout
 

@@ -17,10 +17,8 @@ const HELP = `hushout: redact secrets from AI coding-agent tool output
 Usage:
   hushout doctor
       Check that hushout is installed and working here. Prints names, never secret values.
-  hushout install [--user|--project|--local] [--settings <file>] [--wrap-secret-commands]
+  hushout install [--user|--project|--local] [--settings <file>]
       Add the hooks to Claude Code settings (default: --user, ~/.claude/settings.json).
-      --wrap-secret-commands (experimental): also redact the output of FAILING Bash commands that read .env files or
-      other secret sources, by running them in a subshell that always succeeds. Expect approval prompts for those commands.
   hushout uninstall [--user|--project|--local] [--settings <file>]
       Remove the hooks. Other settings are left untouched.
   hushout install|uninstall --agent <name> [--user|--project]
@@ -44,7 +42,7 @@ function arg(args, name) {
 }
 /** Options each command accepts: `true` takes a value, `false` is a flag. Commands not listed take no options. */
 const OPTIONS = {
-    install: { '--user': false, '--project': false, '--local': false, '--settings': true, '--command': true, '--wrap-secret-commands': false, '--agent': true },
+    install: { '--user': false, '--project': false, '--local': false, '--settings': true, '--command': true, '--agent': true },
     uninstall: { '--user': false, '--project': false, '--local': false, '--settings': true, '--agent': true },
     redact: { '--cwd': true },
     scan: {},
@@ -66,6 +64,9 @@ function checkArgs(cmd, args) {
             positionals++;
             continue;
         }
+        if (cmd === 'install' && a === '--wrap-secret-commands') {
+            return '--wrap-secret-commands was removed in 0.5.0, because it could stop your own deny rules from blocking a command. Run `hushout install` without it; see "Failed commands" in the README';
+        }
         if (!(a in allowed))
             return `unknown option "${a}" for "${cmd}"`;
         if (allowed[a]) {
@@ -85,7 +86,7 @@ function checkArgs(cmd, args) {
         const names = ['claude', ...AGENTS.map((a) => a.agent)];
         if (!names.includes(agent))
             return `--agent must be one of ${names.join(', ')}`;
-        const claudeOnly = ['--local', '--settings', '--command', '--wrap-secret-commands'].find((o) => args.includes(o));
+        const claudeOnly = ['--local', '--settings', '--command'].find((o) => args.includes(o));
         if (agent !== 'claude' && claudeOnly)
             return `${claudeOnly} works only with Claude Code`;
     }
@@ -168,11 +169,8 @@ async function main(argv) {
                 return 0;
             }
             const path = settingsPath(args);
-            const wrap = args.includes('--wrap-secret-commands');
-            const result = install(path, arg(args, '--command') ?? claudeHookCommand(realpathSync(fileURLToPath(import.meta.url))), { wrapSecretCommands: wrap });
+            const result = install(path, arg(args, '--command') ?? claudeHookCommand(realpathSync(fileURLToPath(import.meta.url))));
             console.log(`hushout: ${result} hooks in ${path}`);
-            if (wrap)
-                console.log('hushout: experimental --wrap-secret-commands is on (see README, "Failed commands").');
             console.log('Restart Claude Code (or run /hooks) to load them, then run `hushout doctor` to check.');
             return 0;
         }

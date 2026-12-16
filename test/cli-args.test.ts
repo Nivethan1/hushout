@@ -34,6 +34,7 @@ describe('cli: settings-changing commands never act on bad arguments', () => {
     [['install', '--settings', '--project'], /--settings needs a value/],
     [['install', '--project', '--local'], /choose one of --project, --local/],
     [['install', 'extra'], /too many arguments/],
+    [['install', '--wrap-secret-commands'], /was removed in 0\.5\.0/],
     [['uninstall', '--wrap-secret-commands'], /unknown option/],
   ] as const) {
     it(`rejects \`hushout ${args.join(' ')}\` without touching settings`, () => {
