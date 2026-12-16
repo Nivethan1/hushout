@@ -66,7 +66,8 @@ Complete lines are passed on at once and finished words after a one-second pause
   key. A key with more ordinary lines than that inside it is not recognised, nor is one that is both wrapped at under 16
   characters and printed with something before each line. Over 256 KB of key, the rest is dropped.
 - A single secret without white space that is longer than 256 KB is replaced by `[REDACTED:split-output]`, and so is other text of that
-  length that starts like a token.
+  length that starts like a token. Around such a token a secret attached to it without a space, or the rest of a URL password that
+  contains brackets, commas or semicolons, may not be recognised.
 - On Windows, stopping hushout itself can leave a program started through a `.cmd` file running.
 - On Windows, arguments for `.cmd` tools may not contain `" % ! ^ & | < >`; hushout refuses to run them.
 

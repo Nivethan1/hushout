@@ -209,7 +209,7 @@ export class StreamRedactor {
     const word = OPEN_WORD.exec(this.pending)?.index ?? this.pending.length;
     if (this.pending.length - word > this.tail) {
       if (word > 0 && word >= this.sentEnd) return this.finish(word);
-      this.pending = '';
+      this.pending = this.pending.slice(-10); // a BEGIN marker may have arrived in part
       this.skipping = 'word';
       return this.drop('split-output', SPLIT);
     }
@@ -233,11 +233,12 @@ export class StreamRedactor {
     for (let tries = 0; tries < 20; tries++) {
       const next = this.pending.slice(cut).search(WORD_END);
       if (next < 0 || (cut += next) > word) break;
-      if (cut > this.sentEnd && !endsWithOpenName(this.pending.slice(0, cut)) && splits(cut)) return this.finish(cut);
+      const before = this.pending.slice(0, cut);
+      if (cut > this.sentEnd && !endsWithOpenName(before) && !this.inSpacedValue(this.pending) && splits(cut)) return this.finish(cut);
       cut++;
     }
     // One secret longer than everything kept, or output made to look like it.
-    this.pending = '';
+    this.pending = this.pending.slice(-10);
     this.skipping = 'word';
     return this.drop('split-output', SPLIT);
   }
