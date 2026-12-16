@@ -6,7 +6,10 @@
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-/** Setting that turns on the experimental Bash wrapping (src/wrap.ts). */
+/**
+ * Setting of the Bash wrapping that 0.3.0 to 0.4.1 offered (`--wrap-secret-commands`). Removed in 0.5.0: rewriting a command before Claude
+ * Code checks it can stop the user's deny rules from matching. Nothing reads it now; install and uninstall clean it up, doctor reports it.
+ */
 export const WRAP_ENV = 'HUSHOUT_WRAP_SECRET_COMMANDS';
 export const MARKER = 'hushout';
 /**
@@ -129,11 +132,6 @@ export function install(path, command, opts = {}) {
     for (const [event, { matcher, timeout }] of Object.entries(opts.events ?? EVENTS)) {
         // Generous timeout: agents discard a timed-out hook's output, which would let the original through.
         (settings.hooks[event] ??= []).push({ matcher, hooks: [{ type: 'command', command, timeout }] });
-    }
-    if (opts.wrapSecretCommands) {
-        // A separate Bash group, so users who don't opt in pay no extra hook start-up on every Bash call.
-        settings.hooks['PreToolUse'].push({ matcher: 'Bash', hooks: [{ type: 'command', command, timeout: 10 }] });
-        settings.env = { ...(settings.env ?? {}), [WRAP_ENV]: '1' };
     }
     save(path, settings, original);
     return existed ? 'updated' : 'installed';

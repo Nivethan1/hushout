@@ -19,7 +19,10 @@ interface HookGroup {
 }
 type Settings = { hooks?: Record<string, HookGroup[]>; env?: Record<string, unknown>; [k: string]: unknown };
 
-/** Setting that turns on the experimental Bash wrapping (src/wrap.ts). */
+/**
+ * Setting of the Bash wrapping that 0.3.0 to 0.4.1 offered (`--wrap-secret-commands`). Removed in 0.5.0: rewriting a command before Claude
+ * Code checks it can stop the user's deny rules from matching. Nothing reads it now; install and uninstall clean it up, doctor reports it.
+ */
 export const WRAP_ENV = 'HUSHOUT_WRAP_SECRET_COMMANDS';
 
 export const MARKER = 'hushout';
@@ -133,8 +136,6 @@ function strip(settings: Settings): number {
 }
 
 export interface InstallOptions {
-  /** Experimental: also wrap failing Bash commands that touch secret sources so their output is redacted (src/wrap.ts). */
-  wrapSecretCommands?: boolean;
   /** Events to register (default: Claude Code's). Other agents that use the same file format pass their own subset. */
   events?: HookEvents;
 }
@@ -147,11 +148,6 @@ export function install(path: string, command: string, opts: InstallOptions = {}
   for (const [event, { matcher, timeout }] of Object.entries<HookEvents[string]>(opts.events ?? EVENTS)) {
     // Generous timeout: agents discard a timed-out hook's output, which would let the original through.
     (settings.hooks[event] ??= []).push({ matcher, hooks: [{ type: 'command', command, timeout }] });
-  }
-  if (opts.wrapSecretCommands) {
-    // A separate Bash group, so users who don't opt in pay no extra hook start-up on every Bash call.
-    settings.hooks['PreToolUse']!.push({ matcher: 'Bash', hooks: [{ type: 'command', command, timeout: 10 }] });
-    settings.env = { ...(settings.env ?? {}), [WRAP_ENV]: '1' };
   }
   save(path, settings, original);
   return existed ? 'updated' : 'installed';

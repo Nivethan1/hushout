@@ -27,7 +27,7 @@ it protects, what it doesn't, and why. It was written by the maintainer and has 
 
 | Gap | Why | Mitigation |
 |---|---|---|
-| Output of **failed** tool calls | Claude Code lets `PostToolUseFailure` hooks add context but not replace output | hushout warns the model and asks it to tell the user to rotate; add `permissions.deny` rules for secret files. Experimental `--wrap-secret-commands` makes failing Bash commands that mention a secret source succeed (real status as text) so they're redacted; deny rules that name a whole compound command no longer match such a command |
+| Output of **failed** tool calls | Claude Code lets `PostToolUseFailure` hooks add context but not replace output | hushout warns the model and asks it to tell the user to rotate; add `permissions.deny` rules for secret files. Experimental: commands started with `hushout exec` are redacted even if they fail |
 | Output when the hook **times out or crashes before replying** | Claude Code discards a timed-out hook's output and proceeds | Linear-time redaction (worst case ~20 ms per MB); 30 s timeout; `hushout doctor` catches broken installs |
 | **Telemetry** (OpenTelemetry tool content, when enabled) | Recorded from the original output | Leave `OTEL_LOG_TOOL_CONTENT` off (the default) |
 | **WebFetch's internal processing** | Claude Code runs a model over a fetched page before the tool result exists | Don't fetch pages containing your secrets |

@@ -124,7 +124,7 @@ describe('doctor: effective settings', () => {
     runDoctor({ cwd, home, env, cli: CLI }).find((c) => c.message.startsWith('settings:'))!.message;
 
   it('shows the defaults', () => {
-    assert.match(settingsLine(tmp(), tmp()), /prompt scanning = block \(default\); failed-command wrapping = off; if redaction errors = withhold/);
+    assert.match(settingsLine(tmp(), tmp()), /prompt scanning = block \(default\); if redaction errors = withhold/);
   });
 
   it('the most specific settings file wins, then the environment', () => {

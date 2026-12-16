@@ -20,7 +20,6 @@ import { countMarkers } from './markers.js';
 import { createRedactor, redactDeep, summarize, withholdDeep, type Hits } from './redact.js';
 import { collectKnownSecrets } from './secrets.js';
 import { scanPrompt } from './prompt.js';
-import { wrapCommand } from './wrap.js';
 
 export interface HookInput {
   hook_event_name?: string;
@@ -132,23 +131,6 @@ function runWriteGuard(input: HookInput): HookResult {
   };
 }
 
-/** Experimental, opt-in: see src/wrap.ts. Never decides permission; Claude Code checks the rewritten command as usual. */
-function runBashWrap(input: HookInput, env: NodeJS.ProcessEnv, home?: string): HookResult {
-  const none = { hits: new Map() };
-  if (env['HUSHOUT_WRAP_SECRET_COMMANDS'] !== '1') return none;
-  const i = input.tool_input as Record<string, unknown> | undefined;
-  if (!i || i['run_in_background'] === true) return none;
-  let names: string[] = [];
-  try {
-    names = [...new Set(collectKnownSecrets({ cwd: input.cwd ?? process.cwd(), env, home }).map((k) => k.name))];
-  } catch {
-    /* file-based triggers still apply */
-  }
-  const wrapped = wrapCommand(i['command'], names);
-  if (!wrapped) return none;
-  return { hits: new Map(), output: { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { ...i, command: wrapped } } } };
-}
-
 /** UserPromptSubmit: see src/prompt.ts. Messages name rules and files, never values. */
 function runPromptScan(input: HookInput, env: NodeJS.ProcessEnv, home?: string): HookResult {
   if (typeof input.prompt !== 'string') return { hits: new Map() };
@@ -258,7 +240,7 @@ export function runHook(input: HookInput, env: NodeJS.ProcessEnv = process.env, 
   if (adapter) return runAgentHook(adapter, input as Record<string, unknown>, env, home) ?? runForeignPayload(input, 'unknown', agent, env, home);
   if (agent !== 'claude') return runForeignPayload(input, agent, 'claude', env, home);
   if (input.hook_event_name === 'UserPromptSubmit') return runPromptScan(input, env, home);
-  if (input.hook_event_name === 'PreToolUse') return input.tool_name === 'Bash' ? runBashWrap(input, env, home) : runWriteGuard(input);
+  if (input.hook_event_name === 'PreToolUse') return runWriteGuard(input);
   if (input.hook_event_name === 'PostToolUseFailure') return runFailureHook(input, env, home);
   if (input.hook_event_name !== 'PostToolUse' || input.tool_response === undefined) return { hits };
 

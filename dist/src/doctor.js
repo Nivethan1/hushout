@@ -144,13 +144,10 @@ export function runDoctor(opts) {
         }
     }
     for (const f of found) {
-        if (f.wrapEnv && f.wrapHook)
-            checks.push({ level: 'ok', message: `${f.file}: experimental --wrap-secret-commands is on` });
-        else if (f.wrapEnv !== f.wrapHook) {
-            const half = f.wrapEnv ? 'the setting without its Bash hook' : 'the Bash hook without its setting';
+        if (f.wrapEnv || f.wrapHook) {
             checks.push({
                 level: 'warn',
-                message: `${f.file}: --wrap-secret-commands is half set up (${half}); run \`hushout install --wrap-secret-commands\` again with the same scope`,
+                message: `${f.file}: --wrap-secret-commands was removed in 0.5.0 and no longer does anything, so the output of failing commands is NOT redacted; run \`hushout install\` again with the same scope to clean up (README, "Failed commands")`,
             });
         }
         if (f.hooksDisabled)
@@ -199,7 +196,6 @@ export function runDoctor(opts) {
     checks.push({
         level: 'ok',
         message: `settings: prompt scanning = ${mode}${mode === 'block' && !setting('HUSHOUT_PROMPT_SCAN') ? ' (default)' : ''}; ` +
-            `failed-command wrapping = ${setting(WRAP_ENV) === '1' ? 'on (experimental)' : 'off'}; ` +
             `if redaction errors = ${setting('HUSHOUT_FAIL_OPEN') === '1' ? 'pass output through (HUSHOUT_FAIL_OPEN=1)' : 'withhold output (default)'}`,
     });
     checks.push(selfTest(opts.cli, opts.cwd));
