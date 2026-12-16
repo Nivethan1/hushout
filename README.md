@@ -256,14 +256,25 @@ memory for the duration of one hook call, and never writes, logs or prints them.
 
 ## Other coding agents
 
-| Agent | Status |
-|---|---|
-| Claude Code | **Supported** |
-| GitHub Copilot CLI | Planned ([#18](https://github.com/Nivethan1/hushout/issues/18)): its `postToolUse` hook can replace a successful tool's result |
-| OpenAI Codex CLI, Gemini CLI | Not yet: their hooks can only *block* a result, not replace it with redacted output |
-| Cursor | Not yet: output replacement is documented for MCP tools only |
+hushout supports **Claude Code only** today. The long-term goal is credential protection for AI coding agents in general: one
+shared redaction engine with a small adapter per agent. An agent counts as supported only once it is listed as **Supported** here.
 
-Based on each agent's official hook documentation as of 2026-12-07. Tracking: [#17](https://github.com/Nivethan1/hushout/issues/17).
+| Agent | Status | Can a hook replace tool output before the model sees it? |
+|---|---|---|
+| Claude Code | **Supported** | Yes, for successful tool calls (see [Failed commands](#failed-commands)) |
+| GitHub Copilot CLI | In development, not released ([#18](https://github.com/Nivethan1/hushout/issues/18)) | Yes (`postToolUse` `modifiedResult`), except for output Copilot adds by itself when a background command finishes |
+| OpenAI Codex | In development, not released | Yes: a `PostToolUse` block replaces the result with the hook's text, including for failed commands, but no hook runs for the early output of a long command |
+| Gemini CLI, Antigravity CLI | Researching | Gemini CLI: an `AfterTool` deny with a reason replaces the result. Antigravity: `overwriteResult` |
+| OpenCode | In development, not released | Yes: a plugin can rewrite tool results and model requests; the plugin API is still changing |
+| Cursor, Devin (formerly Windsurf), Kiro | Not yet | No general output replacement (Cursor: MCP tools only) |
+
+Codex, Copilot CLI and OpenCode: observed in lab runs on Windows on 2026-12-15. The other rows are based on official documentation.
+Tracking: [#17](https://github.com/Nivethan1/hushout/issues/17).
+
+> **Copilot and Devin users: hushout does not protect you yet.** GitHub Copilot (CLI and VS Code) reads hooks from a project's
+> `.claude/settings.json`, and Devin also reads `~/.claude/settings.json`. If you ran `hushout install` there, hushout's hook may
+> run inside those agents, but they don't use its Claude Code response, so **secrets are not redacted** there. Don't rely on
+> hushout outside Claude Code.
 
 ## Help test hushout
 
@@ -304,6 +315,9 @@ Found a secret that slipped through, or a way to bypass hushout? Please report i
 - [agent-redact](https://github.com/TonyDuongg/agent-redact): blocks secret-bearing prompts and file reads, and offers redacted
   reads over MCP.
 - [cc-safety-net](https://github.com/kenryu42/cc-safety-net): blocks dangerous commands and secret-file access before they run.
+- [ctxcop](https://github.com/webflow/ctxcop) (Webflow): supports several agents (Claude Code, Codex CLI, Cursor, Pi, OpenCode,
+  Aider). It rewrites shell commands in a pre-tool hook so their output passes through its filter, which also covers failed commands.
+  It's a Go binary built from source for now.
 - [Prismor](https://github.com/PrismorSec/prismor): a self-hosted runtime control plane for AI agents that keeps real secret values
   in a vault and gives the agent placeholders. It's broader than hushout.
 
