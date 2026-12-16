@@ -8,7 +8,7 @@ import { hooksFile, installAgent, runAgentDoctor, uninstallAgent } from './agent
 import { runDoctor } from './doctor.js';
 import { execRedacted } from './exec.js';
 import { readStdin, runHookText } from './hook.js';
-import { install, uninstall } from './install.js';
+import { claudeHookCommand, install, uninstall } from './install.js';
 import { createRedactor, summarize } from './redact.js';
 import { scanTranscripts } from './scan.js';
 import { collectKnownSecrets } from './secrets.js';
@@ -101,18 +101,6 @@ function settingsPath(args) {
         return resolve('.claude', 'settings.local.json');
     return join(homedir(), '.claude', 'settings.json');
 }
-/** Command written into settings.json: absolute node + absolute cli path, forward slashes for any shell. */
-function hookCommand() {
-    const cli = realpathSync(fileURLToPath(import.meta.url)).replace(/\\/g, '/');
-    const node = process.execPath.replace(/\\/g, '/');
-    // The command runs through a shell. Refuse paths that could break out of double quotes.
-    for (const p of [node, cli]) {
-        if (/["`$\\!\r\n]/.test(p)) {
-            throw new Error(`install path contains shell metacharacters (${p}); pass --command explicitly`);
-        }
-    }
-    return `"${node}" "${cli}" hook`;
-}
 function version() {
     const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
     return pkg.version;
@@ -181,7 +169,7 @@ async function main(argv) {
             }
             const path = settingsPath(args);
             const wrap = args.includes('--wrap-secret-commands');
-            const result = install(path, arg(args, '--command') ?? hookCommand(), { wrapSecretCommands: wrap });
+            const result = install(path, arg(args, '--command') ?? claudeHookCommand(realpathSync(fileURLToPath(import.meta.url))), { wrapSecretCommands: wrap });
             console.log(`hushout: ${result} hooks in ${path}`);
             if (wrap)
                 console.log('hushout: experimental --wrap-secret-commands is on (see README, "Failed commands").');

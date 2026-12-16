@@ -12,6 +12,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
   payloads it doesn't recognise it warns: exit status 2 when the output contains a secret it could not redact, status 1 otherwise. A
   warning does not hide the output. hushout still supports Claude Code only; see the gaps in docs/agent-adapters.md.
 
+- **`hushout install` on Windows now writes a hook command that Copilot CLI can start.** Copilot runs hooks through PowerShell, where the
+  old command (a quoted path first) was a syntax error, so nothing was redacted there. Run `hushout install` again to update it; `doctor`
+  warns about the old form. Claude Code was not affected.
+- **Documented:** with the experimental `--wrap-secret-commands`, a deny rule that names a whole compound command no longer blocks it.
+
 ### Added
 - **Experimental, not a supported integration:** an adapter layer for other agents (`hushout hook --agent <name>`) and adapters
   for OpenAI Codex, GitHub Copilot CLI and OpenCode (a plugin), with `install`, `uninstall` and `doctor --agent <name>`. Claude Code behaviour is unchanged. Limits: [docs/agent-adapters.md](docs/agent-adapters.md).

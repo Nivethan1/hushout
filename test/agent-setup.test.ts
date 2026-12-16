@@ -7,6 +7,8 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { AGENTS } from '../src/agents/registry.js';
 import { agentHookCommand, hooksFile } from '../src/agents/setup.js';
+import { claudeHookCommand } from '../src/install.js';
+import { FAKE } from './fixtures.js';
 
 const CLI = resolve(fileURLToPath(import.meta.url), '../../src/cli.js');
 
@@ -150,4 +152,32 @@ describe('files that are not hushout’s', () => {
       assert.equal(readFileSync(path, 'utf8'), '{"hooks":{}}');
     });
   }
+});
+
+describe('the command hushout writes into .claude/settings.json', () => {
+  const cli = 'C:\\x\\dist\\src\\cli.js';
+  const none = () => undefined;
+
+  it('never starts with a quote on Windows when that can be avoided, because PowerShell would not run it', () => {
+    assert.equal(claudeHookCommand(cli, 'D:\\node\\node.exe', 'win32', none), 'D:/node/node.exe "C:/x/dist/src/cli.js" hook');
+    const node = 'C:\\Program Files\\nodejs\\node.exe';
+    assert.equal(claudeHookCommand(cli, node, 'win32', () => 'C:\\PROGRA~1\\nodejs\\node.exe'), 'C:/PROGRA~1/nodejs/node.exe "C:/x/dist/src/cli.js" hook');
+    assert.equal(claudeHookCommand(cli, node, 'win32', none), '"C:/Program Files/nodejs/node.exe" "C:/x/dist/src/cli.js" hook');
+  });
+
+  it('keeps quoted absolute paths elsewhere, and refuses paths a shell would change', () => {
+    assert.equal(claudeHookCommand('/a/cli.js', '/usr/bin/node', 'linux', none), '"/usr/bin/node" "/a/cli.js" hook');
+    for (const c of ['$', '\u201c', '\u201d', '`']) assert.throws(() => claudeHookCommand(`/a${c}b/cli.js`, '/usr/bin/node', 'linux', none), /metacharacters/);
+  });
+
+  it('runs in every shell an agent uses here', () => {
+    const command = claudeHookCommand(CLI);
+    const shells: [string, string[]][] =
+      process.platform === 'win32' ? [['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command]]] : [['/bin/sh', ['-c', command]]];
+    const input = JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: {}, tool_response: { stdout: FAKE.github } });
+    for (const [shell, args] of shells) {
+      const r = spawnSync(shell, args, { input, encoding: 'utf8' });
+      assert.match(r.stdout, /\[REDACTED:github-token\]/, r.stderr);
+    }
+  });
 });
