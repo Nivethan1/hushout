@@ -58,9 +58,12 @@ doesn't accept it. The installed file only loads hushout from where it is instal
 | register an unknown session hook | accepted, never called |
 
 Because of the last rows, the installed file and `setup` never throw: if hushout can't be loaded or a hook is refused, they stop
-prompts and model requests instead. `http.request` redacts the final request once more, so a missed or renamed hook elsewhere is
-still caught; with only that hook active, no secret reached the mock model in the tested cases. It skips signed or encrypted blocks and inline
-files, isn't used by providers connected over WebSockets, and is off when `HUSHOUT_PROMPT_SCAN` is `warn` or `off`.
+prompts and model requests instead (as long as OpenCode accepts at least one of those hooks). `http.request` redacts the final request once more, so a missed or renamed hook elsewhere is
+still caught; with only that hook active, no secret reached the mock model in the tested cases. It only
+changes conversation text, never the model name, options or provider credentials. It skips text written by the model (tool-call
+arguments, reasoning) and inline base64 files, isn't used by providers connected over WebSockets, and is off when
+`HUSHOUT_PROMPT_SCAN` is `warn` or `off`. Untested: providers that sign the request body (Amazon Bedrock); if the signature is made
+first, a request that had to be changed is rejected by the provider, not leaked.
 
 Verified with hushout installed in an isolated configuration: shell output, stderr, failed commands, background commands and commands
 that outlive their timeout, file reads, failed reads, search, web fetches, MCP tools (success and error), subagents, instruction files,

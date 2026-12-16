@@ -52,8 +52,10 @@ try {
   plugin = {
     id: 'hushout',
     setup: async (ctx) => {
-      for (const name of ['context', 'compaction', 'generate', 'title', 'prompt', 'http.request']) await ctx.session.hook(name, stop);
-      await ctx.tool.hook('execute.after', stop);
+      for (const name of ['context', 'compaction', 'generate', 'title', 'prompt', 'http.request']) {
+        try { await ctx.session.hook(name, stop); } catch {}
+      }
+      try { await ctx.tool.hook('execute.after', stop); } catch {}
     },
   };
 }

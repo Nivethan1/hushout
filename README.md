@@ -271,7 +271,7 @@ shared redaction engine with a small adapter per agent. An agent counts as suppo
 Codex, Copilot CLI and OpenCode: observed in lab runs on Windows on 2026-12-15. The other rows are based on official documentation.
 Tracking: [#17](https://github.com/Nivethan1/hushout/issues/17).
 
-> **Copilot and Devin users: hushout does not protect you yet.** GitHub Copilot (CLI and VS Code) reads hooks from a project's
+> **Copilot and Devin users: hushout 0.4.1, the current release, does not protect you.** GitHub Copilot (CLI and VS Code) reads hooks from a project's
 > `.claude/settings.json`, and Devin also reads `~/.claude/settings.json`. If you ran `hushout install` there, hushout's hook may
 > run inside those agents, but they don't use its Claude Code response, so **secrets are not redacted** there. Don't rely on
 > hushout outside Claude Code.

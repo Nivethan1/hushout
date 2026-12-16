@@ -112,6 +112,16 @@ describe('installed OpenCode plugin file', () => {
     assert.equal(e.result.content, '[REDACTED:github-token]');
   });
 
+  it('still stops model requests when hushout is gone and OpenCode refuses the tool hook', async () => {
+    const plugin = (await import(pathToFileURL(install('/gone/dist/src/cli.js')).href)).default;
+    const hooks: Record<string, Hook> = {};
+    const refuse = () => {
+      throw new TypeError('not a function');
+    };
+    await plugin.setup({ tool: { hook: refuse }, session: { hook: (n: string, f: Hook) => (n === 'title' ? refuse() : void (hooks[n] = f)) } });
+    for (const n of ['prompt', 'context', 'http.request']) await assert.rejects(hooks[n]!({}), /could not be loaded/);
+  });
+
   it('withholds output with an explanation when hushout is gone', async () => {
     const plugin = (await import(pathToFileURL(install('/gone/dist/src/cli.js')).href)).default;
     await assert.rejects((await load(plugin))('execute.after', { result: 'x' }), /could not be loaded/);
@@ -143,10 +153,41 @@ describe('OpenCode plugin: what the model provider finally receives', () => {
     assert.equal(await e.request.text(), `raw ${m}`);
   });
 
-  it('leaves clean, signed and inline-file content alone', async () => {
+  it('leaves clean content, model output and inline files alone', async () => {
     const fire = await fresh();
-    const request = post({ messages: [{ content: 'ok' }, { signature: 's', thinking: FAKE.custom }, { url: `data:image/png;base64,${FAKE.custom}` }] });
+    const s = FAKE.custom;
+    const messages = [{ content: 'ok', tool_calls: [{ function: { arguments: s } }] }, { type: 'thinking', signature: 's', thinking: s }, { url: `data:image/png;base64,${s}` }];
+    const request = post({ messages });
     assert.equal((await fire('http.request', { request })).request, request);
+  });
+
+  it('redacts look-alikes of inline files and signed blocks', async () => {
+    const messages = [{ content: `data: ${FAKE.custom}` }, { content: { signature: 'x', token: FAKE.custom } }];
+    const e = await (await fresh())('http.request', { request: post({ messages }) });
+    assert.deepEqual((await e.request.json()).messages, [{ content: `data: ${m}` }, { content: { signature: 'x', token: m } }]);
+  });
+
+  it('never changes the model name or provider credentials, even if .env contains them', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hushout-model-'));
+    writeFileSync(join(dir, '.env'), `LLM_MODEL=some-model-9-5-20250929xyz\nMCP_TOKEN=${FAKE.custom}\n`);
+    const fire = await load(createPlugin({}), dir);
+    const body = { model: 'some-model-9-5-20250929xyz', mcp_servers: [{ authorization_token: FAKE.custom }], messages: [{ role: 'user', content: FAKE.custom }] };
+    const sent = await (await fire('http.request', { request: post(body) })).request.json();
+    assert.deepEqual(sent, { ...body, messages: [{ role: 'user', content: '[REDACTED:env:MCP_TOKEN]' }] });
+  });
+
+  it('stops a compressed request', async () => {
+    const request = new Request('http://127.0.0.1/', { method: 'POST', headers: { 'content-encoding': 'gzip' }, body: 'x' });
+    await assert.rejects((await fresh())('http.request', { request }), /compressed/);
+  });
+
+  it('handles system text in other shapes and keeps binary results intact', async () => {
+    const fire = await fresh();
+    assert.equal((await fire('context', { system: `a ${FAKE.custom}` })).system, `a ${m}`);
+    assert.deepEqual((await fire('context', { system: [`a ${FAKE.custom}`] })).system, [`a ${m}`]);
+    const result = { data: new Uint8Array([1, 2]), at: new Date() };
+    const e = await fire('context', { messages: [{ role: 'tool', content: [{ type: 'tool-result', result }] }] });
+    assert.equal(e.messages[0].content[0].result, result);
   });
 
   it('stops a request it cannot read', async () => {

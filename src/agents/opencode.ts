@@ -18,7 +18,7 @@
 import { join } from 'node:path';
 import { countMarkers } from '../markers.js';
 import { promptScanMode, secretFileMentions } from '../prompt.js';
-import { createRedactor, redactDeep, type Hits } from '../redact.js';
+import { createRedactor, redactDeep, type Hits, type Redactor } from '../redact.js';
 import { collectKnownSecrets } from '../secrets.js';
 import type { AgentInfo } from './adapter.js';
 import { patchMarkers } from './codex.js';
@@ -33,9 +33,11 @@ export interface PluginContext {
   session: { hook: Register };
 }
 
-function redact<T>(value: T, cwd: string, env: NodeJS.ProcessEnv, hits: Hits = new Map()): T {
+const redactorFor = (cwd: string, env: NodeJS.ProcessEnv) => createRedactor(collectKnownSecrets({ cwd, env }));
+
+function redact<T>(value: T, cwd: string, env: NodeJS.ProcessEnv, hits: Hits = new Map(), redactor?: Redactor): T {
   try {
-    return redactDeep(value, createRedactor(collectKnownSecrets({ cwd, env })), hits) as T;
+    return redactDeep(value, redactor ?? redactorFor(cwd, env), hits) as T;
   } catch (err) {
     if (env['HUSHOUT_FAIL_OPEN'] === '1') return value;
     // Thrown out of the hook, so OpenCode shows this instead of the output.
@@ -68,7 +70,11 @@ function addedMarkers(tool: unknown, input: unknown): number {
 function redactMessages(e: Event, cwd: string, env: NodeJS.ProcessEnv): void {
   const typedToo = promptScanMode(env) === 'block';
   const slots: { holder: Event; key: string }[] = [];
-  for (const part of Array.isArray(e['system']) ? e['system'] : []) if (isRecord(part)) slots.push({ holder: part, key: 'text' });
+  const system = e['system'];
+  if (typeof system === 'string') slots.push({ holder: e, key: 'system' });
+  else if (Array.isArray(system)) {
+    system.forEach((part, i) => slots.push(isRecord(part) ? { holder: part, key: 'text' } : { holder: system as unknown as Event, key: String(i) }));
+  }
   for (const m of Array.isArray(e['messages']) ? e['messages'] : []) {
     if (!isRecord(m)) continue;
     const typed = m['role'] === 'user' && !(isRecord(m['metadata']) && 'source' in m['metadata']);
@@ -80,29 +86,42 @@ function redactMessages(e: Event, cwd: string, env: NodeJS.ProcessEnv): void {
       if (part['type'] === 'tool-result') slots.push({ holder: part, key: 'result' });
     }
   }
-  const clean = redact(slots.map(({ holder, key }) => holder[key]), cwd, env);
-  slots.forEach(({ holder, key }, i) => {
-    if (clean[i] !== holder[key]) holder[key] = clean[i];
-  });
+  if (slots.length === 0) return;
+  const redactor = redactorFor(cwd, env);
+  for (const { holder, key } of slots) {
+    // Only replace what changed: a result can hold values that don't survive a copy.
+    const hits: Hits = new Map();
+    const clean = redact(holder[key], cwd, env, hits, redactor);
+    if (hits.size > 0) holder[key] = clean;
+  }
 }
 
-/** Objects a provider may have signed or encrypted: changing them would make it reject the request. */
-const isSealed = (v: Event) => ['signature', 'thoughtSignature', 'thought_signature', 'encrypted_content'].some((k) => typeof v[k] === 'string');
+/** Where provider APIs carry conversation text. Everything else (model, ids, options, provider credentials) must stay as it is. */
+const CONTENT = new Set(['system', 'instructions', 'messages', 'input', 'prompt', 'contents', 'systemInstruction', 'system_instruction']);
+/** Parts written by the model: it only saw markers, and providers may have signed them or validate them as JSON. */
+const FROM_MODEL = new Set(['thinking', 'redacted_thinking', 'reasoning', 'tool_use', 'function_call', 'custom_tool_call']);
+const FROM_MODEL_KEYS = new Set(['role', 'type', 'tool_calls', 'function_call', 'functionCall', 'toolUse', 'reasoningContent', 'encrypted_content']);
 
-/** Redact every string of a provider request except sealed blocks and inline files. Returns the same object if nothing matched. */
+/** Redact the conversation text of a provider request. Returns the same object if nothing matched. */
 function redactBody(body: unknown, cwd: string, env: NodeJS.ProcessEnv): unknown {
+  if (typeof body === 'string') return redact(body, cwd, env);
+  if (!isRecord(body)) return body;
   const texts: string[] = [];
   const walk = (v: unknown, visit: (s: string) => string): unknown => {
-    if (typeof v === 'string') return v.startsWith('data:') ? v : visit(v);
+    if (typeof v === 'string') return /^data:[^,\s]*;base64,/.test(v) ? v : visit(v);
     if (Array.isArray(v)) return v.map((x) => walk(x, visit));
-    if (!isRecord(v) || isSealed(v)) return v;
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, visit)]));
+    if (!isRecord(v) || FROM_MODEL.has(v['type'] as string) || 'thoughtSignature' in v) return v;
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, FROM_MODEL_KEYS.has(k) ? x : walk(x, visit)]));
   };
-  walk(body, (s) => (texts.push(s), s));
+  const content = (o: Event, visit: (s: string) => string): Event =>
+    Object.fromEntries(
+      Object.entries(o).map(([k, v]) => [k, CONTENT.has(k) ? walk(v, visit) : k === 'request' && isRecord(v) ? content(v, visit) : v]),
+    );
+  content(body, (s) => (texts.push(s), s));
   const hits: Hits = new Map();
   const clean = redact(texts, cwd, env, hits);
   let i = 0;
-  return hits.size ? walk(body, () => clean[i++]!) : body;
+  return hits.size ? content(body, () => clean[i++]!) : body;
 }
 
 async function redactRequest(e: Event, cwd: string, env: NodeJS.ProcessEnv): Promise<void> {
@@ -110,6 +129,8 @@ async function redactRequest(e: Event, cwd: string, env: NodeJS.ProcessEnv): Pro
   if (promptScanMode(env) !== 'block') return;
   const request = e['request'];
   if (!(request instanceof Request)) throw new Error('hushout: withheld because this OpenCode version sends requests in a form hushout does not know.');
+  const encoding = request.headers.get('content-encoding');
+  if (encoding && encoding !== 'identity') throw new Error(`hushout: withheld because the request is compressed (${encoding}) and can't be checked.`);
   const text = await request.clone().text();
   let body: unknown;
   try {
