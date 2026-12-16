@@ -58,7 +58,8 @@ Adding a credential format is the most common first PR: see [docs/adding-a-rule.
 
 **No code needed:** follow [docs/try-it.md](docs/try-it.md) (about 10 minutes, fake credentials only) and file a
 [test report](https://github.com/Nivethan1/hushout/issues/new?template=test-report.yml). Reports from macOS and Linux are the
-most needed: hushout has only been tested live on Windows so far. Anything confusing you hit is a good first issue for the next person.
+most needed: hushout has only been tested live on Windows so far. Codex, OpenCode and Copilot CLI have
+[their own short test](docs/try-other-agents.md). Anything confusing you hit is a good first issue for the next person.
 
 ## Pull requests
 
