@@ -228,12 +228,17 @@ export class StreamRedactor {
       if (splits(cut)) return this.finish(cut);
       at = cut - 1 - tries * 1024;
     }
+    // One secret reaches far into the part that is kept. Cut where it ends, unless another one has begun there.
+    let cut = this.pending.length - this.tail;
+    for (let tries = 0; tries < 20; tries++) {
+      const next = this.pending.slice(cut).search(WORD_END);
+      if (next < 0 || (cut += next) > word) break;
+      if (cut > this.sentEnd && !endsWithOpenName(this.pending.slice(0, cut)) && splits(cut)) return this.finish(cut);
+      cut++;
+    }
     // One secret longer than everything kept, or output made to look like it.
-    // Keep the last words, which may begin another secret, unless they are part of this one.
-    const keep = this.pending.slice(afterLastSpace(this.pending, this.pending.length - 400));
-    const safe = keep.length < this.tail && whole.endsWith(this.redact(keep));
-    this.pending = safe ? keep : '';
-    this.skipping = safe ? undefined : 'word';
+    this.pending = '';
+    this.skipping = 'word';
     return this.drop('split-output', SPLIT);
   }
 

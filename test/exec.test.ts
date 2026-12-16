@@ -190,6 +190,13 @@ describe('StreamRedactor', () => {
         }
       }
     }
+    const basic = (n: number) => `Basic ${Buffer.from('bob:' + 'h7'.repeat(n)).toString('base64')}`;
+    for (let size = 94_000; size < 99_000; size += 500) {
+      for (const glue of ['" ', '\n', ',']) {
+        const { out, rest } = feed(`${basic(size)}${glue}${basic(10_000)},\n`, 60_551);
+        assert.ok(!(out + rest).includes('aDdoN2g3'), `two values, size ${size}, glue ${JSON.stringify(glue)}`);
+      }
+    }
     const password = 'Qk7'.repeat(7000);
     for (let pad = 0; pad < 24_000; pad += 1001) {
       const { out, rest } = feed(`${'w '.repeat(120_000 + pad / 2)}redis://u:${password}@h/0 end\n`, 4096);
