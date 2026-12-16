@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.1]: 2026-12-17
+
 ### Added
 - Opaque tokens in `Authorization: Bearer …`, `x-api-key: …` and similar headers are redacted, as printed by `curl -v` or request logs.
   Before, only tokens with a known format or from `.env` were caught there.
