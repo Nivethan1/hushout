@@ -40,6 +40,43 @@ command through the same kind of shell, compares the registered command with the
 file), and prints the known gaps.
 Not yet verified live: a hook installed this way running inside Codex, because the user has to trust it first.
 
+## `hushout exec`: redacting at the source
+
+`hushout exec -- <command>` (`src/exec.ts`, `src/stream.ts`, experimental) runs a command and redacts stdout and stderr while it prints.
+What leaves the command is already redacted, so it doesn't matter which path the agent uses. Raw fake secrets in the recorded model
+requests, same command with and without it:
+
+| Situation | Plain, with hushout's hook | With `hushout exec` |
+|---|---|---|
+| Codex: command that runs for 18 s | 18 raw values | 0; exit status kept |
+| Copilot CLI: background command that finishes after the turn | 18 raw values | 0; exit status kept |
+| Claude Code: failing command | raw values (documented limitation) | 0; exit status kept |
+
+Complete lines are passed on at once and finished words after a one-second pause, so progress stays visible. Limits:
+
+- **It only protects commands that are started with it.** Nothing starts it automatically (next section).
+- **Never approve `hushout exec` as a prefix** ("don't ask again for commands that start with…"): like `npx` or `sudo`, it runs whatever
+  follows. Approve the full command. Rules that forbid a command by its first words don't see it behind `hushout exec` either.
+- The command doesn't get a terminal: programs may drop colours, buffer their output or refuse to ask questions.
+- It treats output as UTF-8 text; other encodings and binary output are damaged. A secret printed in UTF-16 is not recognised.
+- stdout and stderr are separate streams, so lines from the two can change places.
+- `.env` is read when the command starts. Values added later are only caught if their format is known.
+- It waits until everything the command started has closed its output.
+- On Windows, arguments for `.cmd` tools may not contain `" % ! ^ & | < >`; hushout refuses to run them.
+
+### Why hushout doesn't wrap commands by itself
+
+Codex lets a `PreToolUse` hook rewrite a command, which could add the wrapper automatically. We tested that and decided against it,
+because Codex checks the **rewritten** command only (0.177.4, Windows):
+
+| Command | As typed | Rewritten by a hook |
+|---|---|---|
+| `git status`, forbidden by the user's rules | rejected | **ran** when wrapped in another program, or piped with `2>&1` or a quoted path |
+| `Remove-Item -Recurse -Force …` | needed approval | **ran without approval** |
+
+Only a plain pipe without redirection kept the rules working, and that loses the exit status and stderr. Rewriting would therefore trade a
+leak for a hole in the user's own safety rules.
+
 ## OpenCode (2.5.1, Windows, 2026-12-15)
 
 OpenCode loads hushout as a plugin inside its own process (`src/agents/opencode.ts`), so it isn't a hook adapter and `hushout hook`
@@ -91,7 +128,7 @@ Verified with hushout installed in an isolated Copilot home: shell output, faile
 refusing to write markers. Known gaps:
 
 - **Commands that finish after the model ended its turn.** Copilot then adds the full output to the conversation by itself, without
-  running a hook. Secrets in it are **not** redacted.
+  running a hook. Secrets in it are **not** redacted, unless the command was started with `hushout exec`.
 - **Errors of failed tools other than shell commands** can't be replaced, and the hook may get a shorter text than the model.
 - Prompt blocking works but GitHub's documentation doesn't promise it, so it may change.
 - Copilot keeps the original prompt text in its local session files.
@@ -109,7 +146,8 @@ refusing to write markers. Known gaps:
 Known gaps:
 
 - **Commands that run longer than about 10 seconds.** Codex returns what they printed so far to the model without running any hook;
-  PostToolUse only fires for the last part. Secrets in the earlier part are **not** redacted.
+  PostToolUse only fires for the last part. Secrets in the earlier part are **not** redacted, unless the command was started with
+  `hushout exec`.
 - **A replacement counts as a failed tool call.** The exit status is lost. In code mode the call throws, so later commands in the same
   script don't run. The replacement text says the command did run, so that the model doesn't repeat it.
 - Codex keeps raw command output in its local session files.

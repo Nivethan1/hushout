@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { windowsCommand } from '../src/exec.js';
+import { createRedactor } from '../src/redact.js';
+import { StreamRedactor } from '../src/stream.js';
+import { FAKE } from './fixtures.js';
+
+const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+const BEGIN = '-----BEGIN ' + 'PRIVATE KEY-----';
+const BODY = 'QUJDREVGR0hJSktMTU5PUFFS';
+const PEM = `${BEGIN}\n${`${BODY}\n`.repeat(5)}-----END ` + 'PRIVATE KEY-----';
+const KNOWN = [
+  { name: 'WEBHOOK_SECRET', value: FAKE.custom },
+  { name: 'PHRASE_SECRET', value: 'correct horse battery staple' },
+  { name: 'LINES_SECRET', value: 'first-line\nsecond-line\nthird-line' },
+  { name: 'UNI_PASSWORD', value: 'pässwörd-🔑-1234' },
+];
+const make = () => new StreamRedactor(createRedactor(KNOWN), KNOWN);
+const whole = (s: string) => createRedactor(KNOWN).string(s, new Map());
+
+/** Small seeded generator, so a failure can be repeated. */
+function random(seed: number) {
+  return (n: number) => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+    return (seed >>> 8) % n;
+  };
+}
+const PIECES = [
+  ...KNOWN.map((k) => k.value),
+  ...KNOWN.map((k) => encodeURIComponent(k.value)),
+  ...KNOWN.map((k) => Buffer.from(k.value).toString('base64')),
+  PEM,
+  FAKE.github,
+  `API_TOKEN=\n"abc123def456ghi789"`,
+  `Authorization: Basic ${Buffer.from('user:pa55word!').toString('base64')}`,
+  'postgres://app:hunter2pass@db/app',
+  'plain words', 'PORT=3000', '\n', '\r\n', '\r', ' ', '\t', 'ünïcödé 🎉', 'first-line\n', 'correct horse ', 'TOKEN', 'a'.repeat(50),
+];
+
+describe('StreamRedactor', () => {
+  it('gives the same text as redacting everything at once, however it is split', () => {
+    for (let seed = 1; seed <= 1500; seed++) {
+      const r = random(seed);
+      const text = Array.from({ length: 1 + r(25) }, () => PIECES[r(PIECES.length)]! + ['', ' ', '\n'][r(3)]).join('');
+      const s = make();
+      let out = '';
+      for (let i = 0; i < text.length; ) {
+        const n = 1 + r(40);
+        out += s.push(text.slice(i, i + n));
+        i += n;
+      }
+      assert.equal(out + s.end(), whole(text), `seed ${seed}`);
+    }
+  });
+
+  it('never lets a secret through when the output pauses at any point', () => {
+    const secrets = [...KNOWN.map((k) => k.value), FAKE.github, 'abc123def456ghi789', 'hunter2pass', BODY];
+    for (const secret of [...KNOWN.map((k) => k.value), FAKE.github, 'API_TOKEN= abc123def456ghi789', 'postgres://app:hunter2pass@db/app', PEM]) {
+      const text = `before ${secret} after\nnext`;
+      for (let i = 0; i <= text.length; i++) {
+        const s = make();
+        const out = s.push(text.slice(0, i)) + s.idle() + s.push(text.slice(i)) + s.idle() + s.end();
+        for (const x of secrets) assert.ok(!out.includes(x), `split at ${i}: ${JSON.stringify(out)}`);
+        assert.match(out, /^before [\s\S]*next$/);
+      }
+    }
+  });
+
+  it('passes on complete lines at once, and a waiting question after a pause', () => {
+    const s = make();
+    assert.equal(s.push('ready on port 3000\nConti'), 'ready on port 3000\n');
+    assert.equal(s.push('nue? '), '');
+    assert.equal(s.idle(), 'Continue? ');
+    assert.equal(s.idle(), '');
+    assert.equal(s.push('yes\n'), 'yes\n');
+  });
+
+  it('text that only mentions a BEGIN line does not hold back the output for good', () => {
+    const s = make();
+    assert.equal(s.push(`expected ${BEGIN}\nnow serving\n`) + s.idle(), `expected ${BEGIN}\nnow serving\n`);
+  });
+
+  it('handles very long lines in bounded memory and time', () => {
+    const t = performance.now();
+    const s = make();
+    let out = '';
+    const part = `{"k":"${'x'.repeat(5000)}","t":"${FAKE.custom}"},`;
+    for (let i = 0; i < 400; i++) out += s.push(part);
+    assert.ok(out.length > 1_000_000, 'releases text before the line ends');
+    out += s.end();
+    assert.equal(out, whole(part.repeat(400)));
+    for (const junk of ['x'.repeat(3_000_000), 'sk-ant-' + 'a'.repeat(1_000_000), ' '.repeat(1_000_000), 'TOKEN='.repeat(200_000)]) {
+      const j = make();
+      let done = '';
+      for (let i = 0; i < junk.length; i += 65536) done += j.push(junk.slice(i, i + 65536)) + j.idle();
+      done += j.end();
+      assert.ok(done.length > 0);
+    }
+    assert.ok(performance.now() - t < 20_000, `took ${performance.now() - t} ms`);
+  });
+});
+
+describe('hushout exec', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hushout-exec-'));
+  writeFileSync(join(dir, '.env'), `WEBHOOK_SECRET=${FAKE.custom}\n`);
+  writeFileSync(join(dir, 'show.mjs'), "console.log(JSON.stringify(process.argv.slice(2)));");
+  const env = { ...process.env, HOME: dir, USERPROFILE: dir };
+  const run = (args: string[], opts = {}) => spawnSync(process.execPath, [CLI, 'exec', ...args], { cwd: dir, env, encoding: 'utf8', timeout: 30_000, ...opts });
+  const js = (code: string) => ['--', process.execPath, '-e', code];
+
+  it('redacts stdout and stderr and keeps the exit status', () => {
+    const r = run(js(`const v=require('fs').readFileSync('.env','utf8');process.stdout.write('out '+v);process.stderr.write('err '+v);process.exitCode=7`));
+    assert.equal(r.status, 7);
+    assert.equal(r.stdout, 'out WEBHOOK_SECRET=[REDACTED:env:WEBHOOK_SECRET]\n');
+    assert.match(r.stderr, /^err WEBHOOK_SECRET=\[REDACTED:env:WEBHOOK_SECRET\]\nhushout: redacted env:WEBHOOK_SECRET ×2\./);
+  });
+
+  it('changes nothing when there is nothing to redact, and passes stdin and arguments through', () => {
+    const r = run(js(`process.stdin.pipe(process.stdout)`), { input: 'héllo\r\nno newline at end' });
+    assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'héllo\r\nno newline at end', '']);
+    const odd = ['a b', '--help', '$HOME', '"q"', '*', 'x;y', ''];
+    for (const sep of [['--'], []]) assert.deepEqual(JSON.parse(run([...sep, process.execPath, 'show.mjs', ...odd]).stdout), odd);
+  });
+
+  it('shows output while the command runs', async () => {
+    const child = spawn(process.execPath, [CLI, 'exec', ...js(`console.log('first');setTimeout(()=>console.log('last'),4000)`)], { cwd: dir, env });
+    const chunks: { at: number; text: string }[] = [];
+    const t = performance.now();
+    child.stdout.on('data', (c: Buffer) => chunks.push({ at: performance.now() - t, text: c.toString() }));
+    await new Promise((done) => child.on('close', done));
+    assert.deepEqual(chunks.map((c) => c.text), ['first\n', 'last\n']);
+    assert.ok(chunks[1]!.at - chunks[0]!.at > 2000);
+  });
+
+  it('a 5 MB output arrives complete', () => {
+    const r = run(js(`const l='y'.repeat(99)+'\\n';for(let i=0;i<50;i++)process.stdout.write(l.repeat(1000))`), { maxBuffer: 2 ** 26 });
+    assert.equal(r.stdout.length, 5_000_000);
+  });
+
+  it('runs nothing without a command, or when the command does not exist', () => {
+    for (const args of [[], ['--'], ['--help'], ['-x', 'y']]) assert.equal(run(args).status, 2);
+    const r = run(['--', 'no-such-command-hushout']);
+    assert.equal(r.status, 127);
+    assert.match(r.stderr, /command not found/);
+  });
+
+  it('reports a signal the way shells do and passes SIGTERM on', { skip: process.platform === 'win32' }, async () => {
+    const child = spawn(process.execPath, [CLI, 'exec', ...js(`console.log('up');setInterval(()=>{},1000)`)], { cwd: dir, env });
+    child.stdout.once('data', () => child.kill('SIGTERM'));
+    assert.equal(await new Promise((done) => child.on('close', done)), 143);
+  });
+
+  it('finds Windows tools in PATH only, and refuses arguments cmd.exe would change', () => {
+    const bin = join(dir, 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'tool.cmd'), '@echo off\r\n');
+    writeFileSync(join(dir, 'planted.cmd'), '@echo off\r\n');
+    assert.deepEqual(windowsCommand('tool', ['run', 'a b'], { PATH: bin, ComSpec: 'C:\\cmd.exe' }), {
+      file: 'C:\\cmd.exe',
+      args: ['/d', '/s', '/c', `""${join(bin, 'tool.cmd')}" "run" "a b""`],
+      verbatim: true,
+    });
+    for (const bad of ['a&b', '%PATH%', 'x"y', 'a|b', '^', 'a\nb']) assert.throws(() => windowsCommand('tool', [bad], { PATH: bin }), /cmd\.exe/);
+    assert.throws(() => windowsCommand('planted', [], { PATH: `.${process.platform === 'win32' ? ';' : ':'}${bin}` }), /not found/);
+  });
+
+  it('runs a real .cmd tool on Windows', { skip: process.platform !== 'win32' }, () => {
+    const r = run(['--', 'npm', '--version']);
+    assert.match(r.stdout, /^\d+\.\d+/);
+    assert.equal(r.status, 0);
+  });
+});

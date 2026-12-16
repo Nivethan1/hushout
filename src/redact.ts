@@ -60,10 +60,15 @@ export function encodedForms(value: string): string[] {
   return [...forms];
 }
 
-export function createRedactor(known: readonly KnownSecret[], rules: readonly Rule[] = RULES): Redactor {
-  const variants = known
+/** Known values and their encoded forms, longest first. */
+export function knownForms(known: readonly KnownSecret[]): KnownSecret[] {
+  return known
     .flatMap((k) => [k, ...encodedForms(k.value).map((value) => ({ name: k.name, value }))])
     .sort((a, b) => b.value.length - a.value.length);
+}
+
+export function createRedactor(known: readonly KnownSecret[], rules: readonly Rule[] = RULES): Redactor {
+  const variants = knownForms(known);
   return {
     string(text, hits) {
       let out = text;

@@ -68,7 +68,7 @@ export const codex: AgentAdapter = {
   capabilities: [
     { what: 'output of successful commands', covered: 'yes', note: 'Codex shows it to the model as a hook error without the exit status' },
     { what: 'output of failed commands', covered: 'yes' },
-    { what: 'output of commands still running after about 10 s', covered: 'no', note: 'Codex runs no hook for partial output' },
+    { what: 'output of commands still running after about 10 s', covered: 'no', note: 'Codex runs no hook for partial output; start such commands with `hushout exec -- <command>`' },
     { what: 'secrets typed into a prompt', covered: 'yes', note: 'the prompt is blocked' },
     { what: 'writing [REDACTED:...] markers into files', covered: 'partly', note: 'apply_patch only, not shell commands' },
     { what: 'if the hook crashes or times out', covered: 'no', note: 'Codex lets the original output through' },
