@@ -5,6 +5,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- Paging cursors (`nextPageToken`, `page_token`, AWS `NextToken`) are no longer redacted as secrets. An agent could not fetch the next page
+  of a list. Found while reading Gmail results with hushout on. Values known from `.env` are still redacted under any name.
+
 ## [0.5.0]: 2026-12-16
 
 ### Security

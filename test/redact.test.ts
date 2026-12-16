@@ -50,6 +50,22 @@ describe('pattern rules', () => {
   });
 });
 
+describe('paging cursors', () => {
+  const cursor = 'CAUQ' + 'AA1b2c3d4e5f6g7h8';
+  it('are left alone, because an agent needs them to fetch the next page', () => {
+    for (const s of [`"nextPageToken":"${cursor}"`, `next_page_token=${cursor}`, `"NextToken": "${cursor}"`, `NextContinuationToken: ${cursor}`, `?pageToken=${cursor}&x=1`]) {
+      assert.equal(red(s).out, s);
+    }
+  });
+
+  it('do not hide names that only look similar, or a value known from .env', () => {
+    for (const name of ['NEXT_TOKEN=', 'PAGE_ACCESS_TOKEN=', 'my_page_token=', 'nextPageTokenSecret: ', 'FB_PAGE_TOKEN=']) {
+      assert.ok(red(name + cursor).out.includes('[REDACTED:secret-assignment]'), name);
+    }
+    assert.ok(!createRedactor([{ name: 'X_SECRET', value: cursor }]).string(`nextPageToken=${cursor}`, new Map()).includes(cursor));
+  });
+});
+
 describe('false positives', () => {
   const benign = [
     'NODE_ENV=production',

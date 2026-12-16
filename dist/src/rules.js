@@ -60,8 +60,9 @@ export const RULES = [
     {
         // KEY=VALUE / key: "value" where the key name says it is secret and the value looks like a credential.
         // The name is matched atomically (lookahead + backreference) and values are capped at 1024 characters,
-        // so crafted input can't make this quadratic.
+        // so crafted input can't make this quadratic. Paging cursors (nextPageToken, AWS NextToken) are not credentials, and an agent
+        // needs them to fetch the next page.
         id: 'secret-assignment',
-        re: /(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]*?(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY))(?=(?<name>[A-Za-z0-9_]+))\k<name>["']?\s*[:=]\s*["']?(?<s>(?=[A-Za-z0-9_\-+/=.]{0,1023}\d)[A-Za-z0-9_\-+/=.]{12,1024})(?![A-Za-z0-9_\-+/=.@:(])/dgi,
+        re: /(?<![A-Za-z0-9_])(?!(?:(?:next|prev|previous)_?)?(?:page|continuation)_?token(?![A-Za-z0-9_])|next_?token["']?\s*:)(?=[A-Za-z0-9_]*?(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY))(?=(?<name>[A-Za-z0-9_]+))\k<name>["']?\s*[:=]\s*["']?(?<s>(?=[A-Za-z0-9_\-+/=.]{0,1023}\d)[A-Za-z0-9_\-+/=.]{12,1024})(?![A-Za-z0-9_\-+/=.@:(])/dgi,
     },
 ];
