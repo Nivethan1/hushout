@@ -79,6 +79,21 @@ describe('StreamRedactor', () => {
     }
   });
 
+  it('redacts coloured assignments at every chunk boundary, including inside a colour code', () => {
+    const red = '\x1b[31m';
+    const reset = '\x1b[0m';
+    const start = red + 'log' + reset + ' API_TOKEN=' + red;
+    const text = start + VALUE + reset + '\r';
+    for (let i = 0; i <= text.length; i++) {
+      const s = make();
+      const out = s.push(text.slice(0, i)) + s.idle() + s.push(text.slice(i)) + s.end();
+      assert.equal(out, start + '[REDACTED:secret-assignment]' + reset + '\r', 'split at ' + i);
+    }
+    const s = make();
+    assert.equal(s.push('API_TOKEN=' + red + '\r') + s.push(VALUE + reset + '\r') + s.end(),
+      'API_TOKEN=' + red + '\r[REDACTED:secret-assignment]' + reset + '\r');
+  });
+
   it('never lets a secret through with random splits and pauses', () => {
     const secrets = [...KNOWN.map((k) => k.value), FAKE.github, VALUE, URL_PASSWORD, BODY];
     const count = (text: string, part: string) => text.split(part).length;

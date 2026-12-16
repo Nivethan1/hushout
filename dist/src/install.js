@@ -5,7 +5,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 /**
  * Setting of the Bash wrapping that 0.3.0 to 0.4.1 offered (`--wrap-secret-commands`). Removed in 0.5.0: rewriting a command before Claude
  * Code checks it can stop the user's deny rules from matching. Nothing reads it now; install and uninstall clean it up, doctor reports it.
@@ -19,12 +19,16 @@ export const MARKER = 'hushout';
  * invisible to `doctor` and left behind by `uninstall`.
  */
 export function isHushoutCommand(command) {
-    if (typeof command !== 'string' || !/ hook\b/.test(command))
+    if (typeof command !== 'string')
         return false;
-    if (command.includes(MARKER))
+    // Match the whole invocation. A project path, an argument or another command can also mention hushout.
+    const match = /^(?:& )?(?:(?:npx (?:-y )?)?hushout|(?:"[^"]+"|[^\s"]+) "([^"]*[\\/]cli\.js)") hook(?: --agent \w+(?: --event \w+)?)?$/.exec(command.trim());
+    if (!match)
+        return false;
+    const script = match[1];
+    if (!script || /(?:^|[\\/])hushout[\\/](?:dist[\\/]src[\\/])?cli\.js$/.test(script))
         return true;
-    const script = /"([^"]*[\\/]dist[\\/]src[\\/]cli\.js)"/.exec(command)?.[1];
-    if (!script || basename(script) !== 'cli.js')
+    if (!/[\\/]dist[\\/]src[\\/]cli\.js$/.test(script))
         return false;
     try {
         const pkg = JSON.parse(readFileSync(join(dirname(script), '..', '..', 'package.json'), 'utf8'));
