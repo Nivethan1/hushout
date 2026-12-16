@@ -201,7 +201,8 @@ credentials where an agent can read them.
 
 - **Failed tool calls are not redacted** ([details](#failed-commands)). Pair hushout
   with deny rules that keep the agent away from secret files, e.g. Claude Code `permissions.deny` entries for `Read(./.env*)` and
-  `Bash(cat .env*)`. Read rules don't cover Bash, and no Bash rule can list every way to print a file. For sandboxed Bash, Claude
+  `Bash(cat .env*)`. Read rules also cover file commands Claude Code recognises, such as `cat`, but not a script that opens the file
+  itself, and no Bash rule can list every way to print a file. For sandboxed Bash, Claude
   Code's `sandbox.credentials` settings can deny or mask credentials.
 - **It doesn't stop the tool from running.** A command that sends a secret over the network has already done so.
 - **Telemetry still sees the original.** Per the Claude Code docs, `updatedToolOutput` "only changes what Claude sees". OpenTelemetry

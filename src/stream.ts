@@ -28,11 +28,11 @@ const KEY_HEADER = /^\s*$|^(?:.{0,60}\s)?(?:Version|Comment|Hash|Charset|Message
 const LINE_END = /\r\n?|\n|(?:\\r)?\\n/;
 const KEY_END = /-----END (?:[A-Z0-9]+ )?PRIVATE KEY(?: BLOCK)?-----/g;
 /** A name or keyword whose value may follow on the next line. Mirrors the rules that allow white space before the value. */
-const OPEN_NAME = /(?:(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY)[A-Za-z0-9_]{0,100}["']? ?(?:[:=] ?["']?)?|(?:Basic|Bearer) ?|(?:api-?key|-token)["']? ?: ?["']?|"auth" ?:? ?"?) ?$/i;
+const OPEN_NAME = /(?:(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY|_PAT)[A-Za-z0-9_]{0,100}(?:\\{0,3}["'])? ?(?:[:=] ?(?:\\{0,3}["'])?)?|(?:Basic|Bearer) ?|(?:api-?key|-token)["']? ?: ?["']?|"auth" ?:? ?"?) ?$/i;
 
 /** A secret without white space that may still be unfinished at the end of the text, however long it is already. */
 const OPEN_WORD =
-  /(?:(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2}|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]+:[^\s@'"/]*|\bBearer[ \t]+[\w.~+/=-]*|(?:\bBasic\s+|"auth"\s*:\s*")[A-Za-z0-9+/]*)$/i;
+  /(?:(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2}|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:[^\s@'"/]*|\bBearer[ \t]+[\w.~+/=-]*|(?:\bBasic\s+|"auth"\s*:\s*")[A-Za-z0-9+/]*)$/i;
 /** Where a word that is being dropped ends at the latest: after it, another secret may begin. */
 const WORD_END = /[\s"'`,;|<>(){}[\]]|-----BEGIN /;
 

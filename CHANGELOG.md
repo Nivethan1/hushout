@@ -9,6 +9,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Opaque tokens in `Authorization: Bearer …`, `x-api-key: …` and similar headers are redacted, as printed by `curl -v` or request logs.
   Before, only tokens with a known format or from `.env` were caught there.
 - Quoted passwords that contain symbols, such as `"password": "…&…!"`, are redacted.
+- Passwords in URLs without a user name (`redis://:…@host`), secrets in JSON inside a JSON string, and names that end in `_PAT`. Found by
+  running the synthetic test cases of [secret-redaction](https://github.com/ZviBaratz/secret-redaction) against hushout.
 
 ### Fixed
 - Paging cursors (`nextPageToken`, `page_token`, AWS `NextToken`) are no longer redacted as secrets. An agent could not fetch the next page

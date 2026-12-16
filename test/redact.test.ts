@@ -202,6 +202,23 @@ describe('basic-auth rule', () => {
   }
 });
 
+describe('cases found with the secret-redaction test table', () => {
+  it('redacts a URL password without a user name', () => {
+    assert.equal(red(`redis://:${FAKE.custom}@cache:6379/0`).out, 'redis://:[REDACTED:url-password]@cache:6379/0');
+  });
+  it('redacts secrets in JSON inside a JSON string, at any depth', () => {
+    const inner = JSON.stringify({ refresh_token: FAKE.custom, n: 1 });
+    const once = red(JSON.stringify({ body: inner })).out;
+    assert.deepEqual(JSON.parse(JSON.parse(once).body), { refresh_token: '[REDACTED:secret-assignment]', n: 1 });
+    assert.ok(!red(JSON.stringify({ a: JSON.stringify({ body: inner }) })).out.includes(FAKE.custom));
+  });
+  it('redacts names that end in _PAT', () => {
+    assert.equal(red(`NOTION_PAT=${FAKE.custom}`).out, 'NOTION_PAT=[REDACTED:secret-assignment]');
+  });
+  for (const s of ['SOME_PATH=/usr/lib/node20/bin', 'FILE_PATTERN=src-2026-12-release', 'ws://:8080/socket', 'http://localhost:8080/a@b', 'XPAT=abcdef1234567'])
+    it(`leaves alone: ${s}`, () => assert.equal(red(s).out, s));
+});
+
 describe('redactDeep', () => {
   it('preserves the Bash output shape and non-string fields', () => {
     const resp = { stdout: `GITHUB_TOKEN=${FAKE.github}\n`, stderr: '', interrupted: false, isImage: false };
