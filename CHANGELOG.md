@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Opaque tokens in `Authorization: Bearer …`, `x-api-key: …` and similar headers are redacted, as printed by `curl -v` or request logs.
+  Before, only tokens with a known format or from `.env` were caught there.
+- Quoted passwords that contain symbols, such as `"password": "…&…!"`, are redacted.
+
 ### Fixed
 - Paging cursors (`nextPageToken`, `page_token`, AWS `NextToken`) are no longer redacted as secrets. An agent could not fetch the next page
   of a list. Found while reading Gmail results with hushout on. Values known from `.env` are still redacted under any name.

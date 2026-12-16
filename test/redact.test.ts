@@ -50,6 +50,43 @@ describe('pattern rules', () => {
   });
 });
 
+describe('headers and quoted passwords', () => {
+  const token = 'q7Rz' + 'M2kV9pLx' + '4TbN8wYc3';
+  it('redacts opaque tokens in Bearer and key headers', () => {
+    for (const s of [`Authorization: Bearer ${token}`, `> authorization: bearer ${token}`, `{"Authorization":"Bearer ${token}"}`, `x-api-key: ${token}`, `"X-Auth-Token": "${token}"`, `Api-Key:${token}`]) {
+      const { out } = red(s);
+      assert.ok(out.includes('[REDACTED:auth-header]') && !out.includes(token), `${s} -> ${out}`);
+    }
+  });
+
+  it('redacts quoted passwords with symbols', () => {
+    const pw = 'Tr0ub4dor' + '&3xyz!';
+    for (const s of [`"password": "${pw}"`, `DB_PASSWORD='${pw}'`, `clientSecret = "${pw}"`]) {
+      const { out } = red(s);
+      assert.ok(out.includes('[REDACTED:quoted-password]') && !out.includes(pw), `${s} -> ${out}`);
+    }
+  });
+
+  it('leaves text and code about them alone', () => {
+    for (const s of [
+      'Use a Bearer token in the Authorization header',
+      'Bearer authentication-scheme-description',
+      'Authorization: Bearer $TOKEN_2',
+      'Authorization: Bearer ${process.env.TOKEN2}',
+      'x-api-key: YOUR_API_KEY_HERE',
+      'token: string | undefined',
+      '"password": "${env.DB_PASSWORD_2}"',
+      'password: "{{vault.db1.password}}"',
+      '"password": "string"',
+      'passwordField = "input[name=password1]" ',
+      '"type": "password", "minLength": 12',
+      'max-token: 4096',
+    ]) {
+      assert.equal(red(s).out, s);
+    }
+  });
+});
+
 describe('paging cursors', () => {
   const cursor = 'CAUQ' + 'AA1b2c3d4e5f6g7h8';
   it('are left alone, because an agent needs them to fetch the next page', () => {

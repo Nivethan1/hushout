@@ -44,6 +44,9 @@ const PIECES = [
   `API_TOKEN=\n"${VALUE}"`,
   `Authorization: Basic ${Buffer.from('user:pa55word!').toString('base64')}`,
   DB_URL,
+  `Authorization: Bearer ${VALUE}`,
+  `x-api-key: ${VALUE}`,
+  `"password": "${URL_PASSWORD}&3!"`,
   'plain words', 'PORT=3000', '\n', '\r\n', '\r', ' ', '\t', 'ünïcödé 🎉', 'first-line\n', 'correct horse ', 'TOKEN', 'a'.repeat(50),
 ];
 
