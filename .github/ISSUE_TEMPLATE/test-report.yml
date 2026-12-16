@@ -1,6 +1,6 @@
 name: Test report (I tried hushout)
-description: You followed docs/try-it.md (or used hushout for real). Tell us what worked and what didn't, on your OS.
-title: "Test report: <OS>, Claude Code <version>"
+description: You followed docs/try-it.md or docs/try-other-agents.md (or used hushout for real). Tell us what worked and what didn't, on your OS.
+title: "Test report: <OS>, <agent and version>"
 labels: ["test report"]
 body:
   - type: markdown
@@ -16,10 +16,22 @@ body:
       placeholder: macOS 15.2 / Ubuntu 24.04 / Windows 11
     validations:
       required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Coding agent
+      options:
+        - Claude Code
+        - OpenAI Codex (experimental)
+        - OpenCode (experimental)
+        - GitHub Copilot CLI (experimental)
+        - Another one (say which below)
+    validations:
+      required: true
   - type: input
     id: versions
     attributes:
-      label: Claude Code, Node and hushout versions
+      label: Agent, Node and hushout versions
       description: "`claude --version`, `node --version`, `npx hushout --version`, and your shell (zsh, bash, PowerShell…)"
     validations:
       required: true
@@ -31,6 +43,7 @@ body:
         - Plugin (marketplace Nivethan1/hushout#stable)
         - Plugin (marketplace Nivethan1/hushout, main)
         - npm + hushout install
+        - npm + hushout install --agent
     validations:
       required: true
   - type: textarea
@@ -42,7 +55,7 @@ body:
   - type: checkboxes
     id: results
     attributes:
-      label: What worked (docs/try-it.md step 3)
+      label: "Claude Code: what worked (docs/try-it.md step 3)"
       options:
         - label: Claude answered the .env question and showed `[REDACTED:…]` instead of values
         - label: Writing the marker line to notes.md raised an approval prompt
@@ -51,9 +64,14 @@ body:
         - label: "`cat .env; exit 1` showed the documented limitation (values visible, hushout's warning shown)"
         - label: Uninstall worked and doctor then reported "not installed"
   - type: textarea
+    id: agents
+    attributes:
+      label: "Other agents: what each row of docs/try-other-agents.md did"
+      placeholder: "1 redacted, 2 redacted, 3 blocked, 4 values visible, 5 redacted"
+  - type: textarea
     id: prompt
     attributes:
-      label: Exact wording of the approval prompt for notes.md
+      label: "Claude Code: exact wording of the approval prompt for notes.md"
       description: Copy the text, or a screenshot. Was it clear that hushout raised it, and why?
   - type: textarea
     id: notes

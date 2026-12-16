@@ -1,5 +1,7 @@
 # Try hushout safely (10 minutes)
 
+For Claude Code. Using Codex, OpenCode or Copilot CLI? See [try-other-agents.md](try-other-agents.md).
+
 Use a throwaway project with **fake** credentials, so nothing real is ever at stake. Every command here works on Windows, macOS and
 Linux.
 
