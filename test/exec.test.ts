@@ -191,7 +191,7 @@ describe('StreamRedactor', () => {
       }
     }
     const basic = (n: number) => `Basic ${Buffer.from('bob:' + 'h7'.repeat(n)).toString('base64')}`;
-    for (let size = 94_000; size < 99_000; size += 500) {
+    for (let size = 110_000; size < 114_000; size += 250) {
       for (const glue of ['" ', '\n', ',']) {
         const { out, rest } = feed(`${basic(size)}${glue}${basic(10_000)},\n`, 60_551);
         assert.ok(!(out + rest).includes('aDdoN2g3'), `two values, size ${size}, glue ${JSON.stringify(glue)}`);
