@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { AGENTS } from '../src/agents/registry.js';
@@ -156,23 +156,18 @@ describe('files that are not hushout’s', () => {
 
 describe('the command hushout writes into .claude/settings.json', () => {
   const cli = 'C:\\x\\dist\\src\\cli.js';
-  const dir = mkdtempSync(join(tmpdir(), 'hushout cmd '));
-  const node = join(dir, 'node.exe');
-  writeFileSync(node, '');
+  const none = () => undefined;
 
   it('never starts with a quote on Windows when that can be avoided, because PowerShell would not run it', () => {
-    assert.equal(claudeHookCommand(cli, 'D:\\node\\node.exe', 'win32', {}), 'D:/node/node.exe "C:/x/dist/src/cli.js" hook');
-    assert.equal(claudeHookCommand(cli, node, 'win32', { PATH: dir }), 'node "C:/x/dist/src/cli.js" hook');
+    assert.equal(claudeHookCommand(cli, 'D:\\node\\node.exe', 'win32', none), 'D:/node/node.exe "C:/x/dist/src/cli.js" hook');
+    const node = 'C:\\Program Files\\nodejs\\node.exe';
+    assert.equal(claudeHookCommand(cli, node, 'win32', () => 'C:\\PROGRA~1\\nodejs\\node.exe'), 'C:/PROGRA~1/nodejs/node.exe "C:/x/dist/src/cli.js" hook');
+    assert.equal(claudeHookCommand(cli, node, 'win32', none), '"C:/Program Files/nodejs/node.exe" "C:/x/dist/src/cli.js" hook');
   });
 
-  it('keeps the absolute path if PATH finds another Node, and everywhere else', () => {
-    const quoted = `"${node.replace(/\\/g, '/')}" "C:/x/dist/src/cli.js" hook`;
-    const other = mkdtempSync(join(tmpdir(), 'hushout-node-'));
-    writeFileSync(join(other, 'node.exe'), '');
-    assert.equal(claudeHookCommand(cli, node, 'win32', { PATH: other + delimiter + dir }), quoted);
-    assert.equal(claudeHookCommand(cli, node, 'win32', {}), quoted);
-    assert.equal(claudeHookCommand('/a/cli.js', '/usr/bin/node', 'linux', {}), '"/usr/bin/node" "/a/cli.js" hook');
-    assert.throws(() => claudeHookCommand('/a$b/cli.js', '/usr/bin/node', 'linux', {}), /metacharacters/);
+  it('keeps quoted absolute paths elsewhere, and refuses paths a shell would change', () => {
+    assert.equal(claudeHookCommand('/a/cli.js', '/usr/bin/node', 'linux', none), '"/usr/bin/node" "/a/cli.js" hook');
+    assert.throws(() => claudeHookCommand('/a$b/cli.js', '/usr/bin/node', 'linux', none), /metacharacters/);
   });
 
   it('runs in every shell an agent uses here', () => {

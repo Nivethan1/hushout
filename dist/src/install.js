@@ -3,8 +3,9 @@
  * Idempotent, preserves all other settings, refuses to touch invalid JSON,
  * and writes a one-time backup next to the file.
  */
+import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 /** Setting that turns on the experimental Bash wrapping (src/wrap.ts). */
 export const WRAP_ENV = 'HUSHOUT_WRAP_SECRET_COMMANDS';
 export const MARKER = 'hushout';
@@ -30,28 +31,34 @@ export function isHushoutCommand(command) {
         return false;
     }
 }
-/** Is `node` on PATH the Node.js that runs now? */
-function isNodeOnPath(node, env) {
-    const path = env['PATH'] ?? env['Path'] ?? '';
-    const first = path.split(delimiter).filter(isAbsolute).map((dir) => join(dir, 'node.exe')).find(existsSync);
-    return first !== undefined && realpathSync(first).toLowerCase() === realpathSync(node).toLowerCase();
+/** The 8.3 form of a Windows path (C:/PROGRA~1/nodejs/node.exe), which needs no quotes. Undefined where the drive has no such names. */
+function shortPath(path) {
+    try {
+        const cmd = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'cmd.exe');
+        const env = { ...process.env, HUSHOUT_PATH: path.replace(/\//g, '\\') };
+        const short = spawnSync(cmd, ['/d', '/c', 'for %I in ("%HUSHOUT_PATH%") do @echo %~sI'], { env, encoding: 'utf8', windowsVerbatimArguments: true, timeout: 10_000 }).stdout;
+        return realpathSync.native(short.trim()) === realpathSync.native(path) ? short.trim() : undefined;
+    }
+    catch {
+        return undefined;
+    }
 }
 /**
  * Command written into Claude Code's settings.json: absolute paths, with forward slashes for any shell.
  *
  * Other agents read that file too. GitHub Copilot CLI starts hooks through PowerShell on Windows, where a command that begins with a
  * quoted path is a syntax error: the hook never runs and the secret is sent (observed on 1.0.127). So on Windows the path to Node is
- * not quoted; if it has to be ("C:/Program Files/..."), `node` is used instead, as the plugin does, provided PATH finds the same Node.
+ * written without quotes, in its short form if it contains a space. Never just `node`: the folder or PATH could supply another one.
  */
-export function claudeHookCommand(cli, node = process.execPath, platform = process.platform, env = process.env) {
-    const [n, c] = [node, cli].map((p) => p.replace(/\\/g, '/'));
+export function claudeHookCommand(cli, node = process.execPath, platform = process.platform, short = shortPath) {
+    const slashes = (p) => p.replace(/\\/g, '/');
     // The command runs through a shell. Refuse paths that could break out of double quotes.
-    for (const p of [n, c]) {
+    for (const p of [slashes(node), slashes(cli)]) {
         if (/["`$\\!\r\n]/.test(p))
             throw new Error(`install path contains shell metacharacters (${p}); pass --command explicitly`);
     }
-    const plain = platform !== 'win32' ? undefined : /^[\w:/.-]+$/.test(n) ? n : isNodeOnPath(node, env) ? 'node' : undefined;
-    return `${plain ?? `"${n}"`} "${c}" hook`;
+    const plain = platform === 'win32' ? [node, short(node) ?? ''].map(slashes).find((p) => /^[\w:/.~-]+$/.test(p)) : undefined;
+    return `${plain ?? `"${slashes(node)}"`} "${slashes(cli)}" hook`;
 }
 const isOurs = (h) => isHushoutCommand(h.command);
 function load(path) {
