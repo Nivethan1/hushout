@@ -202,7 +202,7 @@ export function runDoctor(opts: DoctorOptions): Check[] {
       if (process.platform === 'win32' && cmd.trim().startsWith('"')) {
         checks.push({
           level: 'warn',
-          message: `${f.file}: this hook works in Claude Code, but GitHub Copilot CLI, which also reads this file, cannot start it on Windows, so secrets are NOT redacted there; run \`hushout install\` again to update it. If this warning stays, install Node.js in a folder without spaces`,
+          message: `${f.file}: this hook works in Claude Code, but GitHub Copilot CLI, which also reads this file, cannot start it on Windows, so secrets are NOT redacted there; run \`hushout install\` again to update it. If this warning stays, install Node.js in a folder whose path has only letters, digits, dots, hyphens and underscores`,
         });
       }
     }

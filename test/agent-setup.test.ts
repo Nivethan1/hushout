@@ -167,7 +167,7 @@ describe('the command hushout writes into .claude/settings.json', () => {
 
   it('keeps quoted absolute paths elsewhere, and refuses paths a shell would change', () => {
     assert.equal(claudeHookCommand('/a/cli.js', '/usr/bin/node', 'linux', none), '"/usr/bin/node" "/a/cli.js" hook');
-    assert.throws(() => claudeHookCommand('/a$b/cli.js', '/usr/bin/node', 'linux', none), /metacharacters/);
+    for (const c of ['$', '\u201c', '\u201d', '`']) assert.throws(() => claudeHookCommand(`/a${c}b/cli.js`, '/usr/bin/node', 'linux', none), /metacharacters/);
   });
 
   it('runs in every shell an agent uses here', () => {

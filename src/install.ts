@@ -64,9 +64,9 @@ function shortPath(path: string): string | undefined {
  */
 export function claudeHookCommand(cli: string, node = process.execPath, platform: string = process.platform, short = shortPath): string {
   const slashes = (p: string) => p.replace(/\\/g, '/');
-  // The command runs through a shell. Refuse paths that could break out of double quotes.
+  // The command runs through a shell. Refuse paths that could break out of double quotes. PowerShell accepts curly ones too.
   for (const p of [slashes(node), slashes(cli)]) {
-    if (/["`$\\!\r\n]/.test(p)) throw new Error(`install path contains shell metacharacters (${p}); pass --command explicitly`);
+    if (/["\u201c-\u201e`$\\!\r\n]/.test(p)) throw new Error(`install path contains shell metacharacters (${p}); pass --command explicitly`);
   }
   const plain = platform === 'win32' ? [node, short(node) ?? ''].map(slashes).find((p) => /^[\w:/.~-]+$/.test(p)) : undefined;
   return `${plain ?? `"${slashes(node)}"`} "${slashes(cli)}" hook`;
