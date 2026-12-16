@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0]: release date to be set
+
 ### Security
 - **hushout no longer stays silent when another agent runs its Claude Code hook.** GitHub Copilot CLI runs the hooks in a project's
   `.claude/settings.json` but sends tool output in a different field, so hushout found nothing, printed nothing, and the model saw the

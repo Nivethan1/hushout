@@ -1,6 +1,6 @@
 {
   "name": "hushout",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Keep your secrets out of AI coding conversations: a Claude Code plugin that redacts recognised credentials from tool output and blocks prompts that leak them. Local-only, zero dependencies.",
   "license": "MIT",
   "author": "Nivethan Karalasingam",
