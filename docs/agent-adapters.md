@@ -63,7 +63,8 @@ Complete lines are passed on at once and finished words after a one-second pause
 - `.env` is read when the command starts. Values added later are only caught if their format is known.
 - It waits until everything the command started has closed its output.
 - After the BEGIN line of a private key, output is held back until its END line, or until eight lines in a row don't look like part of a
-  key. A key with more ordinary lines than that inside it is not recognised. Over 256 KB of key, the rest is dropped.
+  key. A key with more ordinary lines than that inside it is not recognised, nor is one that is both wrapped at under 16
+  characters and printed with something before each line. Over 256 KB of key, the rest is dropped.
 - A single secret without white space that is longer than 256 KB is replaced by `[REDACTED:split-output]`, and so is other text of that
   length that starts like a token.
 - On Windows, stopping hushout itself can leave a program started through a `.cmd` file running.

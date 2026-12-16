@@ -21,14 +21,16 @@ const KEY_BEGIN = /-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY(?: BLOCK)?-----/g;
 /** A line of a key: only base64, or (with a prefix such as a time stamp) a long base64 run. A digit or + tells it from a path. */
 const KEY_LINE = /^\s*[A-Za-z0-9+/=]+\s*$|(?=[A-Za-z/=]{0,200}[0-9+])[A-Za-z0-9+/=]{16}/;
 /** Lines that say nothing either way: blank ones and the headers of PGP and old PEM keys. */
-const KEY_HEADER = /^\s*$|^\s*(?:Version|Comment|Hash|Charset|MessageID|Proc-Type|DEK-Info):/;
+const KEY_HEADER = /^\s*$|^(?:.{0,60}\s)?(?:Version|Comment|Hash|Charset|MessageID|Proc-Type|DEK-Info):/;
 /** Line ends, also written as a literal \n, as in JSON and .env files. */
 const LINE_END = /\r\n?|\n|(?:\\r)?\\n/;
 const KEY_END = /-----END (?:[A-Z0-9]+ )?PRIVATE KEY(?: BLOCK)?-----/g;
 /** A name or keyword whose value may follow on the next line. Mirrors the rules that allow white space before the value. */
 const OPEN_NAME = /(?:(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY)[A-Za-z0-9_]{0,100}["']? ?(?:[:=] ?["']?)?|Basic ?|"auth" ?:? ?"?) ?$/i;
 /** A secret without white space that may still be unfinished at the end of the text, however long it is already. */
-const OPEN_WORD = /(?:(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_.-]*|:\/\/[^\s:/@'"]+:[^\s@'"/]*|(?:\bBasic\s+|"auth"\s*:\s*")[A-Za-z0-9+/]*)$/i;
+const OPEN_WORD = /(?:(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2}|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]+:[^\s@'"/]*|(?:\bBasic\s+|"auth"\s*:\s*")[A-Za-z0-9+/]*)$/i;
+/** Where a word that is being dropped ends at the latest: after it, another secret may begin. */
+const WORD_END = /[\s"'`,;|<>(){}[\]]|-----BEGIN /;
 /** How many of the last lines in a row don't look like part of a key, given the count before them. */
 function notKeyLines(lines, count = 0) {
     for (const l of lines)
@@ -93,8 +95,8 @@ export class StreamRedactor {
     skip() {
         const text = this.pending;
         if (this.skipping === 'word') {
-            const end = text.search(/[\s"']/);
-            this.pending = end < 0 ? '' : text.slice(end);
+            const end = text.search(WORD_END);
+            this.pending = text.slice(end < 0 ? -10 : end); // -10: the marker itself may arrive in pieces
             if (end >= 0)
                 this.skipping = undefined;
             return end >= 0;
@@ -137,7 +139,7 @@ export class StreamRedactor {
             // The value may be on the next line. Keep the line with the name, if it can be separated from the lines before it.
             const line = text.lastIndexOf('\n', text.slice(0, cut).trimEnd().length - 1) + 1;
             const [before, after] = [text.slice(0, line), text.slice(line, cut)];
-            if (/^\s*[:="']/.test(after) || this.inSpacedValue(before))
+            if (/^\s*["']?\s*[:=]/.test(after) || this.inSpacedValue(before))
                 return '';
             if (this.redact(before) + this.redact(after) !== this.redact(text.slice(0, cut)))
                 return '';

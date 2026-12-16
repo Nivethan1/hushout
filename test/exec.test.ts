@@ -165,6 +165,7 @@ describe('StreamRedactor', () => {
       [...Array(8).fill('Comment: someone'), '', ...Array(4).fill(BODY)],
       [...Array(30).fill(''), ...Array(4).fill(BODY)],
       Array(40).fill(BODY.slice(0, 12)),
+      [...Array(9).fill('web | Comment: someone'), ...Array(4).fill(`web | ${BODY}1`)],
     ];
     for (const [i, body] of bodies.entries()) {
       for (const step of [1, 25, 100_000]) {
@@ -175,6 +176,29 @@ describe('StreamRedactor', () => {
         }
       }
     }
+  });
+
+  it('recognises what follows a very long token, and very long passwords in URLs', () => {
+    const token = 'sk-' + 'ant-' + 'a'.repeat(280_000);
+    for (const [next, secret] of [[PEM, BODY], [`API_TOKEN: ${VALUE}`, VALUE], [`Basic ${Buffer.from('user:pa55word!').toString('base64')}`, 'dXNlcjpw']]) {
+      for (const glue of [',', ';', ' ', '']) {
+        if (!glue && secret !== BODY) continue; // without a separator the rest is part of the token
+        for (const step of [7, 4096, 65_536]) {
+          const { out, rest } = feed(`${token}${glue}${next}\nafter\n`, step);
+          assert.ok(!(out + rest).includes(secret!), `${next!.slice(0, 12)}, glue "${glue}", step ${step}`);
+          assert.match(out + rest, /after\n$/);
+        }
+      }
+    }
+    const password = 'Qk7'.repeat(7000);
+    for (let pad = 0; pad < 24_000; pad += 1001) {
+      const { out, rest } = feed(`${'w '.repeat(120_000 + pad / 2)}redis://u:${password}@h/0 end\n`, 4096);
+      assert.ok(!(out + rest).includes('Qk7Qk7'), `pad ${pad}`);
+    }
+    const t = performance.now();
+    feed(`${'eyJ.'.repeat(15_000)} `.repeat(17), 65_536);
+    feed('"token"\n'.repeat(20_000), 8);
+    assert.ok(performance.now() - t < 10_000, `took ${performance.now() - t} ms`);
   });
 
   it('does not split a broken-off key whose last line also begins the next key', () => {
