@@ -132,6 +132,10 @@ Known gaps:
 | exit status 1 | **the original output is sent**, no message | same |
 | timeout | **the original output is sent**, no message | not tested |
 
+On Windows Copilot starts hooks through PowerShell. A command that begins with a quoted path is a syntax error there, so the hook never
+runs and **the original output is sent**. `hushout install` therefore avoids a leading quote where it can, and `doctor` warns about hooks
+written before that.
+
 Verified with hushout installed in an isolated Copilot home: shell output, failed shell commands, the file-view tool, prompts, and
 refusing to write markers. Known gaps:
 

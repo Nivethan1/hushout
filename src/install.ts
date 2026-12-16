@@ -3,8 +3,8 @@
  * Idempotent, preserves all other settings, refuses to touch invalid JSON,
  * and writes a one-time backup next to the file.
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 
 interface HookCommand {
   type: string;
@@ -40,6 +40,30 @@ export function isHushoutCommand(command: unknown): command is string {
   } catch {
     return false;
   }
+}
+
+/** Is `node` on PATH the Node.js that runs now? */
+function isNodeOnPath(node: string, env: NodeJS.ProcessEnv): boolean {
+  const path = env['PATH'] ?? env['Path'] ?? '';
+  const first = path.split(delimiter).filter(isAbsolute).map((dir) => join(dir, 'node.exe')).find(existsSync);
+  return first !== undefined && realpathSync(first).toLowerCase() === realpathSync(node).toLowerCase();
+}
+
+/**
+ * Command written into Claude Code's settings.json: absolute paths, with forward slashes for any shell.
+ *
+ * Other agents read that file too. GitHub Copilot CLI starts hooks through PowerShell on Windows, where a command that begins with a
+ * quoted path is a syntax error: the hook never runs and the secret is sent (observed on 1.0.127). So on Windows the path to Node is
+ * not quoted; if it has to be ("C:/Program Files/..."), `node` is used instead, as the plugin does, provided PATH finds the same Node.
+ */
+export function claudeHookCommand(cli: string, node = process.execPath, platform: string = process.platform, env: NodeJS.ProcessEnv = process.env): string {
+  const [n, c] = [node, cli].map((p) => p.replace(/\\/g, '/')) as [string, string];
+  // The command runs through a shell. Refuse paths that could break out of double quotes.
+  for (const p of [n, c]) {
+    if (/["`$\\!\r\n]/.test(p)) throw new Error(`install path contains shell metacharacters (${p}); pass --command explicitly`);
+  }
+  const plain = platform !== 'win32' ? undefined : /^[\w:/.-]+$/.test(n) ? n : isNodeOnPath(node, env) ? 'node' : undefined;
+  return `${plain ?? `"${n}"`} "${c}" hook`;
 }
 
 const isOurs = (h: HookCommand) => isHushoutCommand(h.command);

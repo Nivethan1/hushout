@@ -88,10 +88,10 @@ function inspect(file: string): Found | undefined {
   };
 }
 
-/** Quoted absolute paths in a command written by `hushout install`: `"<node>" "<cli>" hook`. */
+/** Absolute paths in a command written by `hushout install`: `"<node>" "<cli>" hook`, where Node may be unquoted or just `node`. */
 function installedPaths(command: string): string[] {
-  const m = /^"([^"]+)" "([^"]+)" hook$/.exec(command.trim());
-  return m ? [m[1]!, m[2]!] : [];
+  const m = /^(?:"([^"]+)"|([^\s"]+)) "([^"]+)" hook$/.exec(command.trim());
+  return m ? [(m[1] ?? m[2])!, m[3]!].filter((p) => p !== 'node' && !p.includes('${')) : [];
 }
 
 /**
@@ -197,6 +197,12 @@ export function runDoctor(opts: DoctorOptions): Check[] {
         checks.push({
           level: 'fail',
           message: `${f.file}: the hook points to ${stale.join(' and ')}, which no longer exists; run \`hushout install\` again`,
+        });
+      }
+      if (process.platform === 'win32' && cmd.trim().startsWith('"')) {
+        checks.push({
+          level: 'warn',
+          message: `${f.file}: this hook works in Claude Code, but GitHub Copilot CLI, which also reads this file, cannot start it on Windows, so secrets are NOT redacted there; run \`hushout install\` again to update it`,
         });
       }
     }

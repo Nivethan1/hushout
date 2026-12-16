@@ -208,6 +208,9 @@ Verified live on Claude Code 2.1.339 (Windows): the value never reached the mode
 failure. The trade-offs, which are why it's off by default:
 - **More approval prompts.** Claude Code re-checks permissions on the rewritten command and can't analyse it, so allow rules like
   `Bash(cat:*)` stop matching those commands. Headless sessions refuse them.
+- **Some deny rules stop matching.** A deny rule that names a whole compound command, such as `Bash(cat .env; exit 3)`, no longer
+  blocks that command once it is wrapped (checked on Claude Code 2.1.348). Rules for a single command, such as `Bash(cat .env*)` or
+  `Bash(cat .env)`, still block it. Don't turn this option on if you depend on deny rules for compound commands.
 - **State doesn't carry over.** `cd` and `export` inside a wrapped command don't affect later commands, and Claude Code records exit
   status 0 (the real status is in the output).
 - **Some commands are never wrapped:** multi-line commands, heredocs, comments and background jobs. Other shells, such as the
@@ -271,10 +274,9 @@ shared redaction engine with a small adapter per agent. An agent counts as suppo
 Codex, Copilot CLI and OpenCode: observed in lab runs on Windows on 2026-12-15. The other rows are based on official documentation.
 Tracking: [#17](https://github.com/Nivethan1/hushout/issues/17).
 
-> **Copilot and Devin users: hushout 0.4.1, the current release, does not protect you.** GitHub Copilot (CLI and VS Code) reads hooks from a project's
-> `.claude/settings.json`, and Devin also reads `~/.claude/settings.json`. If you ran `hushout install` there, hushout's hook may
-> run inside those agents, but they don't use its Claude Code response, so **secrets are not redacted** there. Don't rely on
-> hushout outside Claude Code.
+> **Other agents can run hushout's Claude Code hook without being protected by it.** GitHub Copilot (CLI and VS Code), Cursor /
+> Grok Build and Devin read hooks from `.claude/settings.json`. With hushout 0.4.1, the current release, secrets are **not redacted**
+> in any of them. Don't rely on hushout outside Claude Code.
 
 ## Help test hushout
 

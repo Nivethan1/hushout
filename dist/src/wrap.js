@@ -14,6 +14,8 @@
  * Trade-offs, why this is opt-in and narrow:
  * - Claude Code re-checks permissions against the REWRITTEN command and can't statically analyse it, so allow rules such as
  *   `Bash(cat:*)` no longer match: expect an approval prompt (headless: a denial) for wrapped commands.
+ * - Deny rules are checked against the rewritten command too. Rules for a single command inside it still match (`Bash(cat .env*)`), but
+ *   a rule that names a whole compound command (`Bash(cat .env; exit 3)`) doesn't (observed on 2.1.348).
  * - The subshell doesn't keep `cd`/`export` for later commands, and Claude Code sees exit status 0 (the real one is in the text).
  * - Only single-line commands that mention a secret source are wrapped. Comments, heredocs, background jobs and multi-line
  *   commands are left alone, because wrapping them could change what they do.

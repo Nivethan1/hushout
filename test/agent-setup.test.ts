@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { AGENTS } from '../src/agents/registry.js';
 import { agentHookCommand, hooksFile } from '../src/agents/setup.js';
+import { claudeHookCommand } from '../src/install.js';
+import { FAKE } from './fixtures.js';
 
 const CLI = resolve(fileURLToPath(import.meta.url), '../../src/cli.js');
 
@@ -150,4 +152,37 @@ describe('files that are not hushout’s', () => {
       assert.equal(readFileSync(path, 'utf8'), '{"hooks":{}}');
     });
   }
+});
+
+describe('the command hushout writes into .claude/settings.json', () => {
+  const cli = 'C:\\x\\dist\\src\\cli.js';
+  const dir = mkdtempSync(join(tmpdir(), 'hushout cmd '));
+  const node = join(dir, 'node.exe');
+  writeFileSync(node, '');
+
+  it('never starts with a quote on Windows when that can be avoided, because PowerShell would not run it', () => {
+    assert.equal(claudeHookCommand(cli, 'D:\\node\\node.exe', 'win32', {}), 'D:/node/node.exe "C:/x/dist/src/cli.js" hook');
+    assert.equal(claudeHookCommand(cli, node, 'win32', { PATH: dir }), 'node "C:/x/dist/src/cli.js" hook');
+  });
+
+  it('keeps the absolute path if PATH finds another Node, and everywhere else', () => {
+    const quoted = `"${node.replace(/\\/g, '/')}" "C:/x/dist/src/cli.js" hook`;
+    const other = mkdtempSync(join(tmpdir(), 'hushout-node-'));
+    writeFileSync(join(other, 'node.exe'), '');
+    assert.equal(claudeHookCommand(cli, node, 'win32', { PATH: other + delimiter + dir }), quoted);
+    assert.equal(claudeHookCommand(cli, node, 'win32', {}), quoted);
+    assert.equal(claudeHookCommand('/a/cli.js', '/usr/bin/node', 'linux', {}), '"/usr/bin/node" "/a/cli.js" hook');
+    assert.throws(() => claudeHookCommand('/a$b/cli.js', '/usr/bin/node', 'linux', {}), /metacharacters/);
+  });
+
+  it('runs in every shell an agent uses here', () => {
+    const command = claudeHookCommand(CLI);
+    const shells: [string, string[]][] =
+      process.platform === 'win32' ? [['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command]]] : [['/bin/sh', ['-c', command]]];
+    const input = JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: {}, tool_response: { stdout: FAKE.github } });
+    for (const [shell, args] of shells) {
+      const r = spawnSync(shell, args, { input, encoding: 'utf8' });
+      assert.match(r.stdout, /\[REDACTED:github-token\]/, r.stderr);
+    }
+  });
 });
