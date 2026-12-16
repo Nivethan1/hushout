@@ -107,6 +107,7 @@ describe('StreamRedactor', () => {
   it('text that only mentions a BEGIN line does not hold back the output for good', () => {
     const s = make();
     assert.equal(s.push(`expected ${BEGIN}\nnow serving\n`) + s.idle(), `expected ${BEGIN}\nnow serving\n`);
+    assert.equal(s.push(`${PEM} ${PEM}\n`), '[REDACTED:private-key] [REDACTED:private-key]\n');
   });
 
   it('never releases the body of a long, prefixed, paused or single-line key', () => {
@@ -148,6 +149,69 @@ describe('StreamRedactor', () => {
       const s = make();
       const out = s.push(`API_TOKEN:${gap}`) + s.push(`${VALUE}\n`) + s.end();
       assert.ok(!out.includes(VALUE));
+    }
+  });
+
+  const feed = (text: string, step: number, pause = false) => {
+    const s = make();
+    let out = '';
+    for (let i = 0; i < text.length; i += step) out += s.push(text.slice(i, i + step)) + (pause ? s.idle() : '');
+    return { out, rest: s.end() };
+  };
+  const END = '-----END ' + 'PRIVATE KEY-----';
+
+  it('recognises a key whatever comes between its BEGIN line and its body, and however short its lines are', () => {
+    const bodies = [
+      [...Array(8).fill('Comment: someone'), '', ...Array(4).fill(BODY)],
+      [...Array(30).fill(''), ...Array(4).fill(BODY)],
+      Array(40).fill(BODY.slice(0, 12)),
+    ];
+    for (const [i, body] of bodies.entries()) {
+      for (const step of [1, 25, 100_000]) {
+        for (const pause of [false, true]) {
+          const { out, rest } = feed([BEGIN, ...body, END, 'after', ''].join('\n'), step, pause);
+          assert.ok(!(out + rest).includes(BODY.slice(0, 12)), `body ${i}, step ${step}, pause ${pause}`);
+          assert.match(out, /after\n$/);
+        }
+      }
+    }
+  });
+
+  it('does not split a broken-off key whose last line also begins the next key', () => {
+    const s = make();
+    let out = s.push(`${BEGIN}\n`) + s.idle();
+    for (const c of `${BODY}\n${BODY}\n ${BODY}${PEM}\nafter\n`) out += s.push(c);
+    assert.ok(!(out + s.end()).includes(BODY));
+  });
+
+  it('keeps showing ordinary output after a mention of a key, a key without an END line, or lines ending in a name', () => {
+    const log = 'GET /api/v1/users 200\n'.repeat(20_000) + 'ERROR: build failed\n';
+    const mention = feed(`rule: matches '${BEGIN}'\ncompiled src/components/Button\n${log}`, 1000);
+    assert.match(mention.out, /ERROR: build failed\n$/);
+    for (const lines of [5, 12_000]) {
+      const broken = feed(`${BEGIN}\n${`${BODY}\n`.repeat(lines)}${log}`, 1000);
+      assert.match(broken.out, /ERROR: build failed\n$/);
+      assert.ok(!broken.out.includes(BODY));
+    }
+    const names = feed('12:00 refreshing token\n'.repeat(3000), 23);
+    assert.equal(names.out.length, 2999 * 23);
+    assert.equal(names.rest.length, 23);
+  });
+
+  it('never cuts a long secret on a long line, and keeps recognising the one after text it had to drop', () => {
+    const payload = 'QkQ'.repeat(13_000);
+    const jwt = `eyJ${'a'.repeat(20)}.eyJ${payload}.${'s'.repeat(43)}`;
+    const key = [BEGIN, ...Array(10_200).fill(BODY), END].join('\\n');
+    for (const step of [4096, 65_536]) {
+      for (let pad = 0; pad < 40_000; pad += 3001) {
+        const a = feed(`${'w '.repeat(112_000 + pad / 2)}${jwt} end\n`, step);
+        assert.ok(!(a.out + a.rest).includes('QkQkQkQ'), `jwt, step ${step}, pad ${pad}`);
+        assert.match(a.out, / end\n$/);
+      }
+      for (let pad = 0; pad < 60; pad += 3) {
+        const b = feed(`${key} ${'x '.repeat(1500)}${' '.repeat(pad)}${FAKE.github} ${'y '.repeat(5000)}\n`, step);
+        assert.ok(!/gh[p]_|QUJD/.test(b.out + b.rest) && !(b.out + b.rest).includes(FAKE.github.slice(-12)), `drop, step ${step}, pad ${pad}`);
+      }
     }
   });
 

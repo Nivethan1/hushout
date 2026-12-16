@@ -17,13 +17,27 @@ const MAX_PENDING = 256 * 1024;
 /** Kept back when a long line is cut, so that the cut never falls inside the newest, possibly unfinished, text. */
 const MIN_TAIL = 8 * 1024;
 const SPLIT = '[REDACTED:split-output]';
-/** A key's body starts within this many lines of its BEGIN line (PGP and old PEM keys have a few header lines). */
-const KEY_HEADER_LINES = 8;
+/** This many lines in a row that don't look like part of a key mean that its BEGIN line was only mentioned, or that the key broke off. */
+const NOT_KEY_LINES = 8;
 const KEY_BEGIN = /-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY(?: BLOCK)?-----/g;
-const KEY_BODY = /[A-Za-z0-9+/=]{16}/;
+/** A line of a key: only base64, or (with a prefix such as a time stamp) a long base64 run. A digit or + tells it from a path. */
+const KEY_LINE = /^\s*[A-Za-z0-9+/=]+\s*$|(?=[A-Za-z/=]{0,200}[0-9+])[A-Za-z0-9+/=]{16}/;
+/** Lines that say nothing either way: blank ones and the headers of PGP and old PEM keys. */
+const KEY_HEADER = /^\s*$|^\s*(?:Version|Comment|Hash|Charset|MessageID|Proc-Type|DEK-Info):/;
+/** Line ends, also written as a literal \n, as in JSON and .env files. */
+const LINE_END = /\r\n?|\n|(?:\\r)?\\n/;
 const KEY_END = /-----END (?:[A-Z0-9]+ )?PRIVATE KEY(?: BLOCK)?-----/g;
 /** A name or keyword whose value may follow on the next line. Mirrors the rules that allow white space before the value. */
 const OPEN_NAME = /(?:(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY)[A-Za-z0-9_]{0,100}["']? ?(?:[:=] ?["']?)?|Basic ?|"auth" ?:? ?"?) ?$/i;
+
+/** A secret without white space that may still be unfinished at the end of the text, however long it is already. */
+const OPEN_WORD = /(?:(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_.-]*|:\/\/[^\s:/@'"]+:[^\s@'"/]*|(?:\bBasic\s+|"auth"\s*:\s*")[A-Za-z0-9+/]*)$/i;
+
+/** How many of the last lines in a row don't look like part of a key, given the count before them. */
+function notKeyLines(lines: readonly string[], count = 0): number {
+  for (const l of lines) count = KEY_LINE.test(l) ? 0 : KEY_HEADER.test(l) ? count : count + 1;
+  return count;
+}
 
 function endsWithOpenName(text: string): boolean {
   let end = text.length;
@@ -44,7 +58,9 @@ export class StreamRedactor {
   private sent = '';
   /** How much of `pending` that is. */
   private sentEnd = 0;
-  private inKey = false;
+  /** Dropping text: the rest of a key, up to its END line, or the rest of a word. */
+  private skipping: 'key' | 'word' | undefined;
+  private notKey = 0;
   /** Known values that contain white space, where a line or word end is not the end of the value. */
   private readonly spaced: string[];
   private readonly tail: number;
@@ -61,8 +77,9 @@ export class StreamRedactor {
 
   push(text: string): string {
     this.pending += text;
-    if (this.inKey && !this.skipKey()) return '';
-    let out = this.finishLines();
+    if (this.skipping && !this.skip()) return '';
+    // Without a line end nothing new can be finished, so don't look at all of it again.
+    let out = /[\r\n]/.test(text) ? this.finishLines() : '';
     while (this.pending.length > MAX_PENDING) out += this.cutLongLine();
     return out;
   }
@@ -70,46 +87,74 @@ export class StreamRedactor {
   /** Nothing arrived for a while: release the finished words of the current line. */
   idle(): string {
     // Not for very long lines: they are cut soon, and a cut must come after everything already released.
-    if (this.inKey || this.pending.length > MAX_PENDING / 4) return '';
+    if (this.skipping || this.pending.length > MAX_PENDING / 4) return '';
     const end = afterLastSpace(this.pending);
-    return end > 0 && !this.isOpen(this.pending.slice(0, end), true) ? this.release(end) : '';
+    return end > 0 && !this.isOpen(this.pending.slice(0, end)) ? this.release(end) : '';
   }
 
   end(): string {
-    return this.inKey && !this.skipKey() ? '' : this.finish(this.pending.length);
+    return this.skipping && !this.skip() ? '' : this.finish(this.pending.length);
   }
 
-  /** Inside a key too long to keep: drop text up to its END line. Returns true once that was found. */
-  private skipKey(): boolean {
-    const end = [...this.pending.matchAll(KEY_END)][0];
-    this.inKey = !end;
-    this.pending = end ? this.pending.slice(end.index + end[0].length) : this.pending.slice(-100);
-    return !this.inKey;
+  /** Drop text until the key or word being skipped ends. Returns true once it has. */
+  private skip(): boolean {
+    const text = this.pending;
+    if (this.skipping === 'word') {
+      const end = text.search(/[\s"']/);
+      this.pending = end < 0 ? '' : text.slice(end);
+      if (end >= 0) this.skipping = undefined;
+      return end >= 0;
+    }
+    const end = [...text.matchAll(KEY_END)][0];
+    const lines = text.split(LINE_END);
+    const last = lines.pop()!;
+    this.notKey = notKeyLines(lines, this.notKey);
+    if (end || this.notKey >= NOT_KEY_LINES) this.skipping = undefined;
+    this.pending = end ? text.slice(end.index + end[0].length) : last.length > 1000 ? last.slice(-100) : last;
+    return !this.skipping;
   }
 
-  /** Start of a private key in `text` that has no END line yet, or -1. Text that only mentions a BEGIN line doesn't count. */
+  /**
+   * Start of a private key in `text` that has no END line yet, or -1. Text that only mentions a BEGIN line doesn't count for long:
+   * after a pause a key must have shown a body line, and lines that don't belong to a key end it.
+   */
   private openKey(text: string, paused: boolean): number {
     const begin = [...text.matchAll(KEY_BEGIN)].at(-1);
     if (!begin || [...text.matchAll(KEY_END)].some((e) => e.index > begin.index)) return -1;
-    const lines = text.slice(begin.index + begin[0].length).split('\n', KEY_HEADER_LINES + 1);
-    const started = lines.some((l) => KEY_BODY.test(l));
-    return started || (!paused && lines.length <= KEY_HEADER_LINES) ? begin.index : -1;
+    const lines = text.slice(begin.index + begin[0].length).split(LINE_END);
+    if (paused && !lines.some((l) => KEY_LINE.test(l))) return -1;
+    const last = lines.pop()!; // not complete yet, so it can only speak for a key
+    return KEY_LINE.test(last) || notKeyLines(lines) < NOT_KEY_LINES ? begin.index : -1;
   }
 
   private redact(text: string, hits: Hits = new Map()): string {
     return this.redactor.string(text, hits);
   }
 
+  /** Release the complete lines, up to the first one that something still open starts on. */
   private finishLines(): string {
     const end = Math.max(this.pending.lastIndexOf('\n'), this.pending.lastIndexOf('\r')) + 1;
-    return end > 0 && !this.isOpen(this.pending.slice(0, end), false) ? this.finish(end) : '';
+    const text = this.pending.slice(0, end);
+    const key = this.openKey(text, false);
+    let cut = key < 0 ? end : key; // no secret reaches across a BEGIN line
+    if (this.inSpacedValue(text.slice(0, cut))) return '';
+    if (endsWithOpenName(text.slice(0, cut))) {
+      // The value may be on the next line. Keep the line with the name, if it can be separated from the lines before it.
+      const line = text.lastIndexOf('\n', text.slice(0, cut).trimEnd().length - 1) + 1;
+      const [before, after] = [text.slice(0, line), text.slice(line, cut)];
+      if (/^\s*[:="']/.test(after) || this.inSpacedValue(before)) return '';
+      if (this.redact(before) + this.redact(after) !== this.redact(text.slice(0, cut))) return '';
+      cut = line;
+    }
+    return cut > 0 && cut >= this.sentEnd ? this.finish(cut) : '';
   }
 
-  /** Could a secret that starts in `text` continue after it? */
-  private isOpen(text: string, paused: boolean): boolean {
-    if (this.openKey(text, paused) >= 0) return true;
-    // After a pause a name may be released: its value is recognised later, because the raw line is kept.
-    if (!paused && endsWithOpenName(text)) return true;
+  /** Could a secret that starts in `text` continue after a pause? A name may be released: the raw line is kept for its value. */
+  private isOpen(text: string): boolean {
+    return this.openKey(text, true) >= 0 || this.inSpacedValue(text);
+  }
+
+  private inSpacedValue(text: string): boolean {
     return this.spaced.some((v) => {
       for (let i = text.indexOf(v[0]!, Math.max(0, text.length - v.length + 1)); i >= 0; i = text.indexOf(v[0]!, i + 1)) {
         if (v.startsWith(text.slice(i))) return true;
@@ -151,13 +196,25 @@ export class StreamRedactor {
 
   private cutLongLine(): string {
     const key = this.openKey(this.pending, false);
-    if (key > this.sentEnd) return this.finish(key);
+    if (key > 0 && key >= this.sentEnd) return this.finish(key);
     if (key >= 0) {
-      this.inKey = true;
-      this.skipKey();
+      this.skipping = 'key';
+      this.notKey = 0;
+      this.skip();
       return this.drop('private-key', '[REDACTED:private-key]');
     }
+    const word = OPEN_WORD.exec(this.pending)?.index ?? this.pending.length;
+    if (this.pending.length - word > this.tail) {
+      if (word > 0 && word >= this.sentEnd) return this.finish(word);
+      this.pending = '';
+      this.skipping = 'word';
+      return this.drop('split-output', SPLIT);
+    }
     const whole = this.redact(this.pending);
+    const splits = (cut: number) => this.redact(this.pending.slice(0, cut)) + this.redact(this.pending.slice(cut)) === whole;
+    const keyEnd = [...this.pending.matchAll(KEY_END)].at(-1);
+    const afterKey = keyEnd ? keyEnd.index + keyEnd[0].length : 0;
+    if (afterKey > this.sentEnd && splits(afterKey)) return this.finish(afterKey);
     let at = this.pending.length - this.tail;
     for (let tries = 0; tries < 20; tries++) {
       // Prefer a place between words, and never cut a surrogate pair.
@@ -165,11 +222,15 @@ export class StreamRedactor {
       let cut = at - space < this.tail ? space : at;
       if (/[\uD800-\uDBFF]/.test(this.pending[cut - 1] ?? '')) cut--;
       if (cut <= this.sentEnd) break;
-      if (this.redact(this.pending.slice(0, cut)) + this.redact(this.pending.slice(cut)) === whole) return this.finish(cut);
+      if (splits(cut)) return this.finish(cut);
       at = cut - 1 - tries * 1024;
     }
     // One secret longer than everything kept, or output made to look like it.
-    this.pending = '';
+    // Keep the last words, which may begin another secret, unless they are part of this one.
+    const keep = this.pending.slice(afterLastSpace(this.pending, this.pending.length - 400));
+    const safe = keep.length < this.tail && whole.endsWith(this.redact(keep));
+    this.pending = safe ? keep : '';
+    this.skipping = safe ? undefined : 'word';
     return this.drop('split-output', SPLIT);
   }
 
