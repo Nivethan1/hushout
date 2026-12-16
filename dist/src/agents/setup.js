@@ -36,6 +36,7 @@ function pluginStub(cli) {
 let plugin;
 try {
   plugin = (await import(${url})).default;
+  if (typeof plugin?.setup !== 'function') throw new Error('not a hushout plugin');
 } catch {
   const stop = async () => {
     throw new Error('hushout could not be loaded, so this was withheld. Reinstall hushout, or delete ' + import.meta.url);
@@ -43,8 +44,8 @@ try {
   plugin = {
     id: 'hushout',
     setup: async (ctx) => {
+      for (const name of ['context', 'compaction', 'generate', 'title', 'prompt', 'http.request']) await ctx.session.hook(name, stop);
       await ctx.tool.hook('execute.after', stop);
-      for (const name of ['context', 'compaction', 'generate', 'title', 'prompt']) await ctx.session.hook(name, stop);
     },
   };
 }

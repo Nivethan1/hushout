@@ -4,11 +4,17 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
   schedule:
     - cron: '17 6 * * 1' # weekly, Monday 06:17 UTC
 
 permissions:
   contents: read
+
+# A new push to a pull request replaces the run for the previous one. Runs on main and the weekly scan always finish.
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   codeql:

@@ -119,3 +119,59 @@ describe('installed OpenCode plugin file', () => {
 
   it('holds no secret value', () => assert.ok(!readFileSync(install(cli), 'utf8').includes('REDACTED')));
 });
+
+describe('OpenCode plugin: what the model provider finally receives', () => {
+  const m = '[REDACTED:env:WEBHOOK_SECRET]';
+  const post = (body: unknown) =>
+    new Request('http://127.0.0.1/v1', { method: 'POST', headers: { 'x-key': 'k', 'content-length': '1' }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+
+  it('redacts system text (AGENTS.md and other instruction files)', async () => {
+    const e = await (await fresh())('context', { system: [{ type: 'text', text: `token ${FAKE.custom}` }], messages: [] });
+    assert.equal(e.system[0].text, `token ${m}`);
+  });
+
+  it('redacts anything left in the final request, and keeps its headers', async () => {
+    const e = await (await fresh())('http.request', { request: post({ system: FAKE.custom, messages: [{ role: 'x', new_field: [`a ${FAKE.custom}`] }], n: 1 }) });
+    assert.deepEqual(await e.request.json(), { system: m, messages: [{ role: 'x', new_field: [`a ${m}`] }], n: 1 });
+    assert.equal(e.request.headers.get('x-key'), 'k');
+    assert.equal(e.request.method, 'POST');
+    assert.equal(e.request.headers.get('content-length'), null);
+  });
+
+  it('redacts a body that is not JSON', async () => {
+    const e = await (await fresh())('http.request', { request: post(`raw ${FAKE.custom}`) });
+    assert.equal(await e.request.text(), `raw ${m}`);
+  });
+
+  it('leaves clean, signed and inline-file content alone', async () => {
+    const fire = await fresh();
+    const request = post({ messages: [{ content: 'ok' }, { signature: 's', thinking: FAKE.custom }, { url: `data:image/png;base64,${FAKE.custom}` }] });
+    assert.equal((await fire('http.request', { request })).request, request);
+  });
+
+  it('stops a request it cannot read', async () => {
+    const fire = await fresh();
+    await assert.rejects(fire('http.request', { request: { url: 'x', body: FAKE.custom } }), /withheld/);
+  });
+
+  it('with prompt scanning off, the final request keeps what the user typed', async () => {
+    const request = post({ messages: [{ role: 'user', content: FAKE.custom }] });
+    assert.equal((await (await fresh({ HUSHOUT_PROMPT_SCAN: 'off' }))('http.request', { request })).request, request);
+  });
+
+  it('stops everything, with a reason, when OpenCode refuses a hook', async (t) => {
+    const log = t.mock.method(console, 'error', () => {});
+    const hooks: Record<string, Hook> = {};
+    await createPlugin({}).setup({
+      location: { directory: cwd },
+      tool: {
+        hook: () => {
+          throw new TypeError('not a function');
+        },
+      },
+      session: { hook: (name, fn) => void (hooks[name] = fn) },
+    });
+    for (const name of ['prompt', 'context', 'http.request']) await assert.rejects(hooks[name]!({}), /execute\.before, execute\.after/);
+    assert.equal(log.mock.callCount(), 1);
+  });
+});

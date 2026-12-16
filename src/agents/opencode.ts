@@ -9,7 +9,11 @@
  * - A text file attached with `--file` is pasted into the prompt text, where the plugin sees it.
  * - When a background command finishes, OpenCode adds its output as a message, not as a tool result. Only the hooks that run before a
  *   model request see it, so the outgoing messages are redacted as well. That is also a second chance for anything missed earlier.
- * - OpenCode's plugin API is still changing; a renamed hook would silently stop running.
+ * - Instruction files such as AGENTS.md are sent as system text, which no tool hook sees.
+ * - If `setup` throws, OpenCode runs without the plugin and says nothing, so setup must not throw half-way.
+ * - `http.request` gives the final request to the model provider. Redacting it again catches whatever the other hooks miss.
+ * - OpenCode's plugin API is still changing. A renamed tool hook is refused, and hushout then stops the model requests. A renamed
+ *   session hook is accepted silently; `context` and `http.request` back each other up.
  */
 import { join } from 'node:path';
 import { countMarkers } from '../markers.js';
@@ -21,6 +25,7 @@ import { patchMarkers } from './codex.js';
 import { isRecord } from './identify.js';
 
 type Event = Record<string, unknown>;
+const MODEL_REQUESTS = ['context', 'compaction', 'generate', 'title'] as const;
 type Register = (name: string, fn: (e: Event) => Promise<void>) => unknown;
 export interface PluginContext {
   location?: { directory?: unknown };
@@ -57,14 +62,14 @@ function addedMarkers(tool: unknown, input: unknown): number {
 }
 
 /**
- * Redact the messages of one model request in place: text and tool results. Reasoning and tool calls are left as they are, because
+ * Redact the system text and messages of one model request in place: text and tool results. Reasoning and tool calls are left as they are, because
  * providers may sign or validate them. With prompt scanning off, text the user typed is left alone too.
  */
-function redactMessages(messages: unknown, cwd: string, env: NodeJS.ProcessEnv): void {
-  if (!Array.isArray(messages)) return;
+function redactMessages(e: Event, cwd: string, env: NodeJS.ProcessEnv): void {
   const typedToo = promptScanMode(env) === 'block';
   const slots: { holder: Event; key: string }[] = [];
-  for (const m of messages) {
+  for (const part of Array.isArray(e['system']) ? e['system'] : []) if (isRecord(part)) slots.push({ holder: part, key: 'text' });
+  for (const m of Array.isArray(e['messages']) ? e['messages'] : []) {
     if (!isRecord(m)) continue;
     const typed = m['role'] === 'user' && !(isRecord(m['metadata']) && 'source' in m['metadata']);
     if (typed && !typedToo) continue;
@@ -76,7 +81,47 @@ function redactMessages(messages: unknown, cwd: string, env: NodeJS.ProcessEnv):
     }
   }
   const clean = redact(slots.map(({ holder, key }) => holder[key]), cwd, env);
-  slots.forEach(({ holder, key }, i) => (holder[key] = clean[i]));
+  slots.forEach(({ holder, key }, i) => {
+    if (clean[i] !== holder[key]) holder[key] = clean[i];
+  });
+}
+
+/** Objects a provider may have signed or encrypted: changing them would make it reject the request. */
+const isSealed = (v: Event) => ['signature', 'thoughtSignature', 'thought_signature', 'encrypted_content'].some((k) => typeof v[k] === 'string');
+
+/** Redact every string of a provider request except sealed blocks and inline files. Returns the same object if nothing matched. */
+function redactBody(body: unknown, cwd: string, env: NodeJS.ProcessEnv): unknown {
+  const texts: string[] = [];
+  const walk = (v: unknown, visit: (s: string) => string): unknown => {
+    if (typeof v === 'string') return v.startsWith('data:') ? v : visit(v);
+    if (Array.isArray(v)) return v.map((x) => walk(x, visit));
+    if (!isRecord(v) || isSealed(v)) return v;
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, visit)]));
+  };
+  walk(body, (s) => (texts.push(s), s));
+  const hits: Hits = new Map();
+  const clean = redact(texts, cwd, env, hits);
+  let i = 0;
+  return hits.size ? walk(body, () => clean[i++]!) : body;
+}
+
+async function redactRequest(e: Event, cwd: string, env: NodeJS.ProcessEnv): Promise<void> {
+  // The final request doesn't say which text the user typed, so with prompt scanning off it is left to the other hooks.
+  if (promptScanMode(env) !== 'block') return;
+  const request = e['request'];
+  if (!(request instanceof Request)) throw new Error('hushout: withheld because this OpenCode version sends requests in a form hushout does not know.');
+  const text = await request.clone().text();
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = text;
+  }
+  const clean = redactBody(body, cwd, env);
+  if (clean === body) return;
+  const headers = new Headers(request.headers);
+  headers.delete('content-length');
+  e['request'] = new Request(request, { headers, body: typeof clean === 'string' ? clean : JSON.stringify(clean) });
 }
 
 export function createPlugin(env: NodeJS.ProcessEnv = process.env) {
@@ -85,8 +130,17 @@ export function createPlugin(env: NodeJS.ProcessEnv = process.env) {
     setup: async (ctx: PluginContext): Promise<void> => {
       const dir = ctx.location?.directory;
       const cwd = typeof dir === 'string' ? dir : process.cwd();
+      // Never let one refused hook end the setup: OpenCode would carry on without any of them.
+      const refused: string[] = [];
+      const on = async (domain: 'tool' | 'session', name: string, fn: (e: Event) => Promise<void>) => {
+        try {
+          await ctx[domain].hook(name, fn);
+        } catch {
+          refused.push(name);
+        }
+      };
 
-      await ctx.tool.hook('execute.before', async (e) => {
+      await on('tool', 'execute.before', async (e) => {
         const n = addedMarkers(e['tool'], e['input']);
         if (n > 0) {
           throw new Error(
@@ -96,7 +150,7 @@ export function createPlugin(env: NodeJS.ProcessEnv = process.env) {
         }
       });
 
-      await ctx.tool.hook('execute.after', async (e) => {
+      await on('tool', 'execute.after', async (e) => {
         // Only replace what changed: a result can hold values that don't survive a copy.
         const hits: Hits = new Map();
         const result = redact(e['result'], cwd, env, hits);
@@ -108,11 +162,13 @@ export function createPlugin(env: NodeJS.ProcessEnv = process.env) {
         if (hits.size > 0) e['error'] = clean;
       });
 
-      for (const request of ['context', 'compaction', 'generate', 'title']) {
-        await ctx.session.hook(request, async (e) => redactMessages(e['messages'], cwd, env));
+      for (const request of MODEL_REQUESTS) {
+        await on('session', request, async (e) => redactMessages(e, cwd, env));
       }
 
-      await ctx.session.hook('prompt', async (e) => {
+      await on('session', 'http.request', (e) => redactRequest(e, cwd, env));
+
+      await on('session', 'prompt', async (e) => {
         const prompt = e['prompt'];
         // "warn" and "off" both mean: send what I typed. OpenCode has no way to attach a warning.
         if (!isRecord(prompt) || promptScanMode(env) !== 'block') return;
@@ -123,6 +179,16 @@ export function createPlugin(env: NodeJS.ProcessEnv = process.env) {
         if (secret) throw new Error(`hushout: prompt not sent, because it attaches a secret file (${secret}).`);
         if (typeof prompt['text'] === 'string') prompt['text'] = redact(prompt['text'], cwd, env);
       });
+
+      if (refused.length > 0) {
+        const message = `hushout: stopped, because this OpenCode version does not accept the hook(s) ${refused.join(', ')}. Update hushout, or remove it with \`hushout uninstall --agent opencode\`.`;
+        console.error(message);
+        for (const name of ['prompt', ...MODEL_REQUESTS, 'http.request']) {
+          await on('session', name, async () => {
+            throw new Error(message);
+          });
+        }
+      }
     },
   };
 }
@@ -143,7 +209,9 @@ export const opencode: AgentInfo = {
     { what: 'output of background and long-running commands', covered: 'yes' },
     { what: 'secrets typed into a prompt or attached with --file', covered: 'yes', note: 'the value is replaced; the prompt is sent' },
     { what: 'writing [REDACTED:...] markers into files', covered: 'partly', note: 'file tools only, not shell commands' },
+    { what: 'secrets in instruction files such as AGENTS.md', covered: 'yes' },
     { what: 'if the plugin throws', covered: 'yes', note: 'OpenCode withholds the output' },
+    { what: 'if OpenCode does not load the plugin file at all', covered: 'no', note: 'OpenCode continues without a message' },
   ],
 };
 

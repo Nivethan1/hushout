@@ -49,15 +49,27 @@ doesn't accept it. The installed file only loads hushout from where it is instal
 |---|---|
 | replace `result` or `error` in `execute.after` | the model sees the replacement; the exit code line is kept |
 | change `messages` in `context` | the model request is sent with the change |
+| change `system` in `context` | same; this is where `AGENTS.md` text is sent |
+| replace `request` in `http.request` | the provider receives the replacement |
 | throw in `execute.after` | the output is withheld |
 | throw in `prompt` | the prompt is not sent; the user only sees a generic error |
+| throw in `setup`, a syntax error, or no plugin exported | **OpenCode runs without the plugin, with no message** |
+| register an unknown tool hook | throws in `setup` |
+| register an unknown session hook | accepted, never called |
+
+Because of the last rows, the installed file and `setup` never throw: if hushout can't be loaded or a hook is refused, they stop
+prompts and model requests instead. `http.request` redacts the final request once more, so a missed or renamed hook elsewhere is
+still caught; with only that hook active, no secret reached the mock model in the tested cases. It skips signed or encrypted blocks and inline
+files, isn't used by providers connected over WebSockets, and is off when `HUSHOUT_PROMPT_SCAN` is `warn` or `off`.
 
 Verified with hushout installed in an isolated configuration: shell output, stderr, failed commands, background commands and commands
-that outlive their timeout, file reads, failed reads, typed secrets, files attached with `--file`, and refusing to write markers.
+that outlive their timeout, file reads, failed reads, search, web fetches, MCP tools (success and error), subagents, instruction files,
+typed secrets, files attached with `--file`, encoded, split, Unicode and 2 MB output, four sessions at once, and refusing to write markers.
 Known gaps:
 
 - OpenCode keeps raw command output in its local data folder.
-- The plugin API is new and changing. If OpenCode renames a hook, the plugin would stop protecting without an error.
+- If OpenCode doesn't load the plugin file at all (moved folder, plugins turned off), nothing is protected and nothing says so.
+- The plugin API is new and changing. If OpenCode renamed both `context` and `http.request`, protection would be reduced without an error.
 - Attachments added in the interactive interface are untested. hushout refuses prompts that attach a file with a secret-file name.
 - Tool-call arguments and reasoning are not redacted. They come from the model, which should only have seen markers.
 

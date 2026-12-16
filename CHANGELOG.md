@@ -17,6 +17,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
   for OpenAI Codex, GitHub Copilot CLI and OpenCode (a plugin), with `install`, `uninstall` and `doctor --agent <name>`. Claude Code behaviour is unchanged. Limits: [docs/agent-adapters.md](docs/agent-adapters.md).
 
 ### Changed
+- CI runs only for pull requests into `main`, so a stack of branches no longer starts the full matrix for each layer.
 - Invalid hook input now exits with status 1 instead of 0, so Claude Code shows the warning. It still never blocks a tool call.
 
 ## [0.4.1]: 2026-12-09
