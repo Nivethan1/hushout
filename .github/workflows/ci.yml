@@ -3,7 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+  # Only pull requests that can be merged into main: a stack of branches would run the full matrix once per layer.
   pull_request:
+    branches: [main]
 
 permissions:
   contents: read

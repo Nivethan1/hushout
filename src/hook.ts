@@ -12,9 +12,14 @@
  */
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
+import { identifyAgent, isRecord, type Agent } from './agents/identify.js';
+import { adapterFor } from './agents/registry.js';
+import { runAgentHook } from './agents/run.js';
+import { EVENT_HINT } from './agents/adapter.js';
+import { countMarkers } from './markers.js';
 import { createRedactor, redactDeep, summarize, withholdDeep, type Hits } from './redact.js';
 import { collectKnownSecrets } from './secrets.js';
-import { promptScanMode, secretFileMentions } from './prompt.js';
+import { scanPrompt } from './prompt.js';
 import { wrapCommand } from './wrap.js';
 
 export interface HookInput {
@@ -62,10 +67,11 @@ export interface HookResult {
   /** JSON to print on stdout, or undefined to print nothing (no change). */
   output?: object;
   hits: Hits;
+  /** Message for stderr when hushout could not protect this call. Names only, never values. */
+  warning?: string;
+  /** Exit status for the hook process (default 0). */
+  exitCode?: number;
 }
-
-const MARKER_RE = /\[REDACTED:[A-Za-z0-9:_.-]+\]/g;
-const countMarkers = (s: unknown) => (typeof s === 'string' ? (s.match(MARKER_RE)?.length ?? 0) : 0);
 
 function readExisting(path: unknown, cwd: string | undefined): string {
   if (typeof path !== 'string') return '';
@@ -145,15 +151,8 @@ function runBashWrap(input: HookInput, env: NodeJS.ProcessEnv, home?: string): H
 
 /** UserPromptSubmit: see src/prompt.ts. Messages name rules and files, never values. */
 function runPromptScan(input: HookInput, env: NodeJS.ProcessEnv, home?: string): HookResult {
-  const hits: Hits = new Map();
-  const mode = promptScanMode(env);
-  if (mode === 'off' || typeof input.prompt !== 'string') return { hits };
-  const files = secretFileMentions(input.prompt);
-  try {
-    redactDeep(input.prompt, createRedactor(collectKnownSecrets({ cwd: input.cwd ?? process.cwd(), env, home })), hits);
-  } catch {
-    /* the @-file check still applies */
-  }
+  if (typeof input.prompt !== 'string') return { hits: new Map() };
+  const { mode, hits, files } = scanPrompt(input.prompt, input.cwd ?? process.cwd(), env, home);
   if (hits.size === 0 && files.length === 0) return { hits };
   const what = [
     hits.size ? `what looks like a secret value (${summarize(hits)})` : '',
@@ -189,8 +188,75 @@ function runPromptScan(input: HookInput, env: NodeJS.ProcessEnv, home?: string):
   };
 }
 
-export function runHook(input: HookInput, env: NodeJS.ProcessEnv = process.env, home?: string): HookResult {
+const AGENT_NAMES: Record<Agent, string> = {
+  claude: 'Claude Code',
+  copilot: 'GitHub Copilot CLI',
+  codex: 'OpenAI Codex',
+  unknown: 'an agent hushout does not recognise',
+};
+
+/**
+ * A payload reached a hook that can't answer it: another agent's, or a format that changed. hushout can't redact it, and must not look as if it had.
+ *
+ * Exit status, from live runs: 2 is the only one whose message both Copilot CLI (shown to the user) and Codex (replaces the
+ * output) surface, so it is used when a secret was found. Printing a warning does NOT hide the output in Copilot.
+ * Without a secret the status is 1, which never changes what the agent does with the output.
+ */
+function runForeignPayload(input: HookInput, agent: Agent, expected: Agent, env: NodeJS.ProcessEnv, home?: string): HookResult {
   const hits: Hits = new Map();
+  const { tool_input: _call, toolArgs: _args, ...rest } = input as Record<string, unknown>;
+  const isToolOutput = input.hook_event_name === 'PostToolUse' || rest[EVENT_HINT] === 'postToolUse' || 'toolResult' in rest || 'result' in rest;
+  let scanned = true;
+  try {
+    const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
+    redactDeep(rest, createRedactor(collectKnownSecrets({ cwd, env, home })), hits);
+  } catch {
+    scanned = false;
+  }
+  const who = `hushout: this hook data came from ${AGENT_NAMES[agent]}, not ${AGENT_NAMES[expected]}, so hushout could NOT redact it.`;
+  if (hits.size === 0 && scanned) {
+    return { hits, exitCode: 1, warning: `${who} Do not rely on hushout in this agent.` };
+  }
+  const found = hits.size ? `It contains secret values (${summarize(hits)})` : 'It could not be checked for secrets';
+  return {
+    hits,
+    // Only tool output: on other events status 2 would block the user's prompt or tool call.
+    exitCode: isToolOutput ? 2 : 1,
+    warning: `${who} ${found}, which the model may have seen. Rotate any real credential; do not rely on hushout in this agent.`,
+  };
+}
+
+const MALFORMED: HookResult = {
+  hits: new Map(),
+  // Status 1, not 2: the event is unknown, and 2 could block a prompt or a tool call.
+  exitCode: 1,
+  warning: 'hushout: hook input was not a valid JSON object; nothing was checked or redacted.',
+};
+
+/** Parse the raw hook input and run the hook. Never echoes the input: it may contain secrets. */
+export function runHookText(raw: string, env: NodeJS.ProcessEnv = process.env, home?: string, expected?: Agent, event?: string): HookResult {
+  let input: unknown;
+  try {
+    input = JSON.parse(raw);
+  } catch {
+    return MALFORMED;
+  }
+  if (!isRecord(input)) return MALFORMED;
+  // For agents whose payloads don't say which event they are; the installed command does.
+  return runHook(event && typeof input['hook_event_name'] !== 'string' ? { ...input, [EVENT_HINT]: event } : input, env, home, expected);
+}
+
+/**
+ * `expected` is the agent named with `--agent`. It matters when an agent changes its format: without it the payload would be taken
+ * for Claude Code's and answered in a way the agent ignores; with it, hushout notices and warns. `claude` skips the guessing.
+ */
+export function runHook(input: HookInput, env: NodeJS.ProcessEnv = process.env, home?: string, expected?: Agent): HookResult {
+  const hits: Hits = new Map();
+  const agent = expected === 'claude' ? 'claude' : identifyAgent(input);
+  if (expected && agent !== expected) return runForeignPayload(input, agent, expected, env, home);
+  const adapter = adapterFor(agent);
+  if (adapter) return runAgentHook(adapter, input as Record<string, unknown>, env, home) ?? runForeignPayload(input, 'unknown', agent, env, home);
+  if (agent !== 'claude') return runForeignPayload(input, agent, 'claude', env, home);
   if (input.hook_event_name === 'UserPromptSubmit') return runPromptScan(input, env, home);
   if (input.hook_event_name === 'PreToolUse') return input.tool_name === 'Bash' ? runBashWrap(input, env, home) : runWriteGuard(input);
   if (input.hook_event_name === 'PostToolUseFailure') return runFailureHook(input, env, home);

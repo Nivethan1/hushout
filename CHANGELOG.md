@@ -5,6 +5,21 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+- **hushout no longer stays silent when another agent runs its Claude Code hook.** GitHub Copilot CLI runs the hooks in a project's
+  `.claude/settings.json` but sends tool output in a different field, so hushout found nothing, printed nothing, and the model saw the
+  secret (verified on Copilot CLI 1.0.127). The hook now answers Copilot in the format it understands, so that output is redacted. For
+  payloads it doesn't recognise it warns: exit status 2 when the output contains a secret it could not redact, status 1 otherwise. A
+  warning does not hide the output. hushout still supports Claude Code only; see the gaps in docs/agent-adapters.md.
+
+### Added
+- **Experimental, not a supported integration:** an adapter layer for other agents (`hushout hook --agent <name>`) and adapters
+  for OpenAI Codex, GitHub Copilot CLI and OpenCode (a plugin), with `install`, `uninstall` and `doctor --agent <name>`. Claude Code behaviour is unchanged. Limits: [docs/agent-adapters.md](docs/agent-adapters.md).
+
+### Changed
+- CI runs only for pull requests into `main`, so a stack of branches no longer starts the full matrix for each layer.
+- Invalid hook input now exits with status 1 instead of 0, so Claude Code shows the warning. It still never blocks a tool call.
+
 ## [0.4.1]: 2026-12-09
 
 ### Fixed

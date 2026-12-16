@@ -68,15 +68,18 @@ function save(path: string, settings: Settings, backupOriginal = false) {
   writeFileSync(path, JSON.stringify(settings, null, 2) + '\n', 'utf8');
 }
 
-/** Events hushout registers, with the tools each applies to and its timeout in seconds. */
+/** Event name → the tools it applies to (all when omitted) and the timeout in seconds. */
+export type HookEvents = Readonly<Record<string, { matcher?: string | undefined; timeout: number }>>;
+
+/** Events hushout registers in Claude Code. */
 export const EVENTS = {
   PostToolUse: { matcher: '*', timeout: 30 },
   PostToolUseFailure: { matcher: '*', timeout: 30 },
   PreToolUse: { matcher: 'Write|Edit|MultiEdit|NotebookEdit', timeout: 10 },
   // No matcher: UserPromptSubmit doesn't support one.
   UserPromptSubmit: { matcher: undefined, timeout: 10 },
-} as const;
-const EVENT_NAMES = Object.keys(EVENTS) as (keyof typeof EVENTS)[];
+} as const satisfies HookEvents;
+const EVENT_NAMES: readonly string[] = Object.keys(EVENTS);
 
 function strip(settings: Settings): number {
   let removed = 0;
@@ -102,6 +105,8 @@ function strip(settings: Settings): number {
 export interface InstallOptions {
   /** Experimental: also wrap failing Bash commands that touch secret sources so their output is redacted (src/wrap.ts). */
   wrapSecretCommands?: boolean;
+  /** Events to register (default: Claude Code's). Other agents that use the same file format pass their own subset. */
+  events?: HookEvents;
 }
 
 export function install(path: string, command: string, opts: InstallOptions = {}): 'installed' | 'updated' {
@@ -109,9 +114,8 @@ export function install(path: string, command: string, opts: InstallOptions = {}
   const existed = strip(settings) > 0;
   const original = !existed;
   settings.hooks ??= {};
-  for (const event of EVENT_NAMES) {
-    // Generous timeout: Claude Code discards a timed-out hook's output, which would let the original through.
-    const { matcher, timeout } = EVENTS[event];
+  for (const [event, { matcher, timeout }] of Object.entries<HookEvents[string]>(opts.events ?? EVENTS)) {
+    // Generous timeout: agents discard a timed-out hook's output, which would let the original through.
     (settings.hooks[event] ??= []).push({ matcher, hooks: [{ type: 'command', command, timeout }] });
   }
   if (opts.wrapSecretCommands) {
