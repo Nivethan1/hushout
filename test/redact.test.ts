@@ -50,6 +50,59 @@ describe('pattern rules', () => {
   });
 });
 
+describe('headers and quoted passwords', () => {
+  const token = 'q7Rz' + 'M2kV9pLx' + '4TbN8wYc3';
+  it('redacts opaque tokens in Bearer and key headers', () => {
+    for (const s of [`Authorization: Bearer ${token}`, `> authorization: bearer ${token}`, `{"Authorization":"Bearer ${token}"}`, `x-api-key: ${token}`, `"X-Auth-Token": "${token}"`, `Api-Key:${token}`]) {
+      const { out } = red(s);
+      assert.ok(out.includes('[REDACTED:auth-header]') && !out.includes(token), `${s} -> ${out}`);
+    }
+  });
+
+  it('redacts quoted passwords with symbols', () => {
+    const pw = 'Tr0ub4dor' + '&3xyz!';
+    for (const s of [`"password": "${pw}"`, `DB_PASSWORD='${pw}'`, `clientSecret = "${pw}"`]) {
+      const { out } = red(s);
+      assert.ok(out.includes('[REDACTED:quoted-password]') && !out.includes(pw), `${s} -> ${out}`);
+    }
+  });
+
+  it('leaves text and code about them alone', () => {
+    for (const s of [
+      'Use a Bearer token in the Authorization header',
+      'Bearer authentication-scheme-description',
+      'Authorization: Bearer $TOKEN_2',
+      'Authorization: Bearer ${process.env.TOKEN2}',
+      'x-api-key: YOUR_API_KEY_HERE',
+      'token: string | undefined',
+      '"password": "${env.DB_PASSWORD_2}"',
+      'password: "{{vault.db1.password}}"',
+      '"password": "string"',
+      'passwordField = "input[name=password1]" ',
+      '"type": "password", "minLength": 12',
+      'max-token: 4096',
+    ]) {
+      assert.equal(red(s).out, s);
+    }
+  });
+});
+
+describe('paging cursors', () => {
+  const cursor = 'CAUQ' + 'AA1b2c3d4e5f6g7h8';
+  it('are left alone, because an agent needs them to fetch the next page', () => {
+    for (const s of [`"nextPageToken":"${cursor}"`, `next_page_token=${cursor}`, `"NextToken": "${cursor}"`, `NextContinuationToken: ${cursor}`, `?pageToken=${cursor}&x=1`]) {
+      assert.equal(red(s).out, s);
+    }
+  });
+
+  it('do not hide names that only look similar, or a value known from .env', () => {
+    for (const name of ['NEXT_TOKEN=', 'PAGE_ACCESS_TOKEN=', 'my_page_token=', 'nextPageTokenSecret: ', 'FB_PAGE_TOKEN=']) {
+      assert.ok(red(name + cursor).out.includes('[REDACTED:secret-assignment]'), name);
+    }
+    assert.ok(!createRedactor([{ name: 'X_SECRET', value: cursor }]).string(`nextPageToken=${cursor}`, new Map()).includes(cursor));
+  });
+});
+
 describe('false positives', () => {
   const benign = [
     'NODE_ENV=production',
@@ -147,6 +200,23 @@ describe('basic-auth rule', () => {
   for (const s of benign) {
     it(`leaves alone: ${s.slice(0, 50)}`, () => assert.equal(red(s).out, s));
   }
+});
+
+describe('cases found with the secret-redaction test table', () => {
+  it('redacts a URL password without a user name', () => {
+    assert.equal(red(`redis://:${FAKE.custom}@cache:6379/0`).out, 'redis://:[REDACTED:url-password]@cache:6379/0');
+  });
+  it('redacts secrets in JSON inside a JSON string, at any depth', () => {
+    const inner = JSON.stringify({ refresh_token: FAKE.custom, n: 1 });
+    const once = red(JSON.stringify({ body: inner })).out;
+    assert.deepEqual(JSON.parse(JSON.parse(once).body), { refresh_token: '[REDACTED:secret-assignment]', n: 1 });
+    assert.ok(!red(JSON.stringify({ a: JSON.stringify({ body: inner }) })).out.includes(FAKE.custom));
+  });
+  it('redacts names that end in _PAT', () => {
+    assert.equal(red(`NOTION_PAT=${FAKE.custom}`).out, 'NOTION_PAT=[REDACTED:secret-assignment]');
+  });
+  for (const s of ['SOME_PATH=/usr/lib/node20/bin', 'FILE_PATTERN=src-2026-12-release', 'ws://:8080/socket', 'http://localhost:8080/a@b', 'XPAT=abcdef1234567'])
+    it(`leaves alone: ${s}`, () => assert.equal(red(s).out, s));
 });
 
 describe('redactDeep', () => {

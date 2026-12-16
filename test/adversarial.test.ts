@@ -22,6 +22,12 @@ describe('worst-case inputs stay fast', () => {
     'url schemes without @': ('a://b:' + 'c'.repeat(5)).repeat(SIZE / 11),
     'private key headers without END': ('-----BEGIN ' + 'PRIVATE KEY-----\n').repeat(SIZE / 28),
     'Basic prefixes': 'Basic '.repeat(SIZE / 6),
+    'Bearer prefixes': 'Bearer '.repeat(SIZE / 7),
+    'Bearer with one long word': 'Bearer ' + 'a'.repeat(SIZE),
+    'header names chained': 'x-api-key-'.repeat(SIZE / 10),
+    'header separators chained': 'x-api-key:'.repeat(SIZE / 10),
+    'quoted passwords without an end': 'PASSWORD="a1'.repeat(SIZE / 12),
+    'password names in one long word': 'PASSWORD'.repeat(SIZE / 8),
   };
   for (const [name, text] of Object.entries(inputs)) {
     it(`${name} (${Math.round(text.length / 1024)} KB)`, () => {

@@ -59,16 +59,30 @@ export const RULES: readonly Rule[] = [
     accept: isEncodedCredentialPair,
   },
   {
-    // scheme://user:PASSWORD@host: redact only the password
+    // `Authorization: Bearer <token>` and `x-api-key: <key>` headers (curl -v, request logs). Opaque tokens have no format of their own,
+    // so a digit is required: it tells them from prose such as "Bearer authentication-scheme".
+    id: 'auth-header',
+    re: /(?:\bBearer[ \t]{1,8}|(?<![A-Za-z0-9_-])(?:(?:[A-Za-z0-9]{1,20}-){0,4}api-?key|(?:[A-Za-z0-9]{1,20}-){1,4}token)["']?[ \t]{0,8}:[ \t]{0,8}["']?)(?<s>(?=[A-Za-z_\-.~+/=]{0,1023}\d)[A-Za-z0-9_\-.~+/=]{16,1024})(?![A-Za-z0-9_\-.~+/=@:(])/dgi,
+  },
+  {
+    // scheme://user:PASSWORD@host, or redis://:PASSWORD@host: redact only the password
     id: 'url-password',
     // Lookbehind (not \b) so a scheme can't restart inside a run like `a-b-c-…` (linear worst case).
-    re: /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]+:(?<s>[^\s@'"/]{3,})@[^\s'"]+/dgi,
+    re: /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:(?<s>[^\s@'"/]{3,})@[^\s'"]+/dgi,
   },
   {
     // KEY=VALUE / key: "value" where the key name says it is secret and the value looks like a credential.
     // The name is matched atomically (lookahead + backreference) and values are capped at 1024 characters,
-    // so crafted input can't make this quadratic.
+    // so crafted input can't make this quadratic. Paging cursors (nextPageToken, AWS NextToken) are not credentials, and an agent
+    // needs them to fetch the next page. Quotes may be escaped: JSON inside a JSON string prints \"token\":\"…\".
     id: 'secret-assignment',
-    re: /(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]*?(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY))(?=(?<name>[A-Za-z0-9_]+))\k<name>["']?\s*[:=]\s*["']?(?<s>(?=[A-Za-z0-9_\-+/=.]{0,1023}\d)[A-Za-z0-9_\-+/=.]{12,1024})(?![A-Za-z0-9_\-+/=.@:(])/dgi,
+    re: /(?<![A-Za-z0-9_])(?!(?:(?:next|prev|previous)_?)?(?:page|continuation)_?token(?![A-Za-z0-9_])|next_?token["']?\s*:)(?=[A-Za-z0-9_]*?(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY|_PAT(?![A-Za-z0-9_])))(?=(?<name>[A-Za-z0-9_]+))\k<name>(?:\\{0,3}["'])?\s*[:=]\s*(?:\\{0,3}["'])?(?<s>(?=[A-Za-z0-9_\-+/=.]{0,1023}\d)[A-Za-z0-9_\-+/=.]{12,1024})(?![A-Za-z0-9_\-+/=.@:(])/dgi,
+  },
+  {
+    // A quoted password with symbols: "password": "Tr0ub4dor&3xyz!". The quotes say where it ends, so any character is fine.
+    id: 'quoted-password',
+    re: /(?<![A-Za-z0-9_])(?=(?<name>[A-Za-z0-9_]{0,64}))\k<name>(?<=PASSWORD|PASSWD|SECRET)["']?\s{0,8}[:=]\s{0,8}(?<q>["'])(?<s>(?=[^"'\s\\]{0,255}\d)(?=[^"'\s\\]{0,255}[A-Za-z])[^"'\s\\]{8,256})\k<q>/dgi,
+    // Code that reads the value from somewhere else, e.g. "${env.PASSWORD_2}" or "{{ vault.secret1 }}".
+    accept: (s) => !/\$\{|\{\{|^\$|^%|^</.test(s),
   },
 ];
