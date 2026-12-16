@@ -62,11 +62,13 @@ export class StreamRedactor {
     notKey = 0;
     /** Known values that contain white space, where a line or word end is not the end of the value. */
     spaced;
+    forms;
     tail;
     hits = new Map();
     constructor(redactor, known) {
         this.redactor = redactor;
         const forms = knownForms(known).map((k) => k.value);
+        this.forms = forms;
         this.spaced = forms.filter((v) => /\s/.test(v));
         this.tail = Math.min(Math.max(MIN_TAIL, forms[0]?.length ?? 0), MAX_PENDING / 2);
     }
@@ -87,6 +89,22 @@ export class StreamRedactor {
             return '';
         const end = afterLastSpace(this.pending);
         return end > 0 && !this.isOpen(this.pending.slice(0, end)) ? this.release(end) : '';
+    }
+    /**
+     * The command has ended but its output is still open, because it left a program running. Release the unfinished last word too
+     * ("3 tests failed", without a line end), unless it looks like the beginning of something secret. The raw text is kept, as in `idle`.
+     */
+    flush() {
+        const text = this.pending;
+        if (this.skipping || !text || text.length > MAX_PENDING / 4 || this.isOpen(text) || OPEN_WORD.test(text))
+            return '';
+        const start = (v) => {
+            for (let n = Math.min(v.length - 1, text.length); n >= 4; n--)
+                if (text.endsWith(v.slice(0, n)))
+                    return true;
+            return false;
+        };
+        return this.forms.some(start) ? '' : this.release(text.length);
     }
     end() {
         return this.skipping && !this.skip() ? '' : this.finish(this.pending.length);

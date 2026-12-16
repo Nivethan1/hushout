@@ -52,8 +52,8 @@ export function windowsCommand(command, args, env) {
     const cmd = win32.join(env['SystemRoot'] ?? env['SYSTEMROOT'] ?? 'C:\\Windows', 'System32', 'cmd.exe');
     return { file: cmd, args: ['/d', '/s', '/c', `"${quoted}"`], verbatim: true };
 }
-/** Copy `from` to `to`, redacted. Resolves when everything has been written. */
-export function pump(from, to, redactor) {
+/** Copy `from` to `to`, redacted. Resolves when everything has been written. `control.flush` releases what can be released at once. */
+export function pump(from, to, redactor, control = {}) {
     const decoder = new StringDecoder('utf8');
     let failed = false;
     let timer;
@@ -73,6 +73,7 @@ export function pump(from, to, redactor) {
             to.once('drain', () => from.resume());
         }
     };
+    control.flush = () => step(() => redactor.flush());
     // The reader is gone: stop reading, so that the command notices a closed pipe, as it would without hushout.
     to.on('error', () => from.destroy());
     return new Promise((done) => {

@@ -53,8 +53,8 @@ export function windowsCommand(command: string, args: readonly string[], env: No
   return { file: cmd, args: ['/d', '/s', '/c', `"${quoted}"`], verbatim: true };
 }
 
-/** Copy `from` to `to`, redacted. Resolves when everything has been written. */
-export function pump(from: Readable, to: Writable, redactor: StreamRedactor): Promise<void> {
+/** Copy `from` to `to`, redacted. Resolves when everything has been written. `control.flush` releases what can be released at once. */
+export function pump(from: Readable, to: Writable, redactor: StreamRedactor, control: { flush?: () => void } = {}): Promise<void> {
   const decoder = new StringDecoder('utf8');
   let failed = false;
   let timer: NodeJS.Timeout | undefined;
@@ -72,6 +72,7 @@ export function pump(from: Readable, to: Writable, redactor: StreamRedactor): Pr
       to.once('drain', () => from.resume());
     }
   };
+  control.flush = () => step(() => redactor.flush());
   // The reader is gone: stop reading, so that the command notices a closed pipe, as it would without hushout.
   to.on('error', () => from.destroy());
   return new Promise((done) => {

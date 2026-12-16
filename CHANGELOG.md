@@ -5,6 +5,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Experimental:** `hushout install --protect-shell` redacts the output of failed, background and timed-out Bash commands in Claude Code,
+  which hooks can't change. Permission rules still see the original command. Off by default; limits: [docs/protect-shell.md](docs/protect-shell.md).
+
 ## [0.5.0]: 2026-12-16
 
 ### Security
