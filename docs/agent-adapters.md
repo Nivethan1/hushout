@@ -62,6 +62,9 @@ Complete lines are passed on at once and finished words after a one-second pause
 - stdout and stderr are separate streams, so lines from the two can change places.
 - `.env` is read when the command starts. Values added later are only caught if their format is known.
 - It waits until everything the command started has closed its output.
+- After the first lines of a private key, output is held back until its END line. If that never comes, it stays hidden until the command
+  ends (over 256 KB, it is dropped).
+- On Windows, stopping hushout itself can leave a program started through a `.cmd` file running.
 - On Windows, arguments for `.cmd` tools may not contain `" % ! ^ & | < >`; hushout refuses to run them.
 
 ### Why hushout doesn't wrap commands by itself
@@ -103,11 +106,12 @@ arguments, reasoning) and inline base64 files, isn't used by providers connected
 first, a request that had to be changed is rejected by the provider, not leaked.
 
 Verified with hushout installed in an isolated configuration: shell output, stderr, failed commands, background commands and commands
-that outlive their timeout, file reads, failed reads, search, web fetches, MCP tools (success and error), subagents, instruction files,
+that outlive their timeout, file reads, failed reads, search, web fetches, MCP tools (success and error), subagents, instruction files, compaction,
 typed secrets, files attached with `--file`, encoded, split, Unicode and 2 MB output, four sessions at once, and refusing to write markers.
 Known gaps:
 
 - OpenCode keeps raw command output in its local data folder.
+- Written for OpenCode 2.x. OpenCode 1.x has a different plugin interface and is not supported; the file would not protect anything there.
 - If OpenCode doesn't load the plugin file at all (moved folder, plugins turned off), nothing is protected and nothing says so.
 - The plugin API is new and changing. If OpenCode renamed both `context` and `http.request`, protection would be reduced without an error.
 - Attachments added in the interactive interface are untested. hushout refuses prompts that attach a file with a secret-file name.

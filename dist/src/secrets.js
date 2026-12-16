@@ -105,13 +105,14 @@ function findClosingLine(lines, from, quote) {
     }
     return -1;
 }
-function readIfFile(path) {
+function readIfFile(path, onUnreadable) {
     try {
         if (statSync(path).isFile())
             return readFileSync(path, 'utf8');
     }
-    catch {
-        /* unreadable or missing */
+    catch (err) {
+        if (!['ENOENT', 'ENOTDIR'].includes(err.code ?? ''))
+            onUnreadable?.(path);
     }
     return undefined;
 }
@@ -134,7 +135,7 @@ export function collectKnownSecrets(opts) {
     let dir = resolve(opts.cwd);
     for (let i = 0; i <= MAX_PARENT_DEPTH; i++) {
         for (const file of envFilesIn(dir)) {
-            const text = readIfFile(file);
+            const text = readIfFile(file, opts.onUnreadable);
             if (text)
                 found.push(...parseDotenv(text));
         }
@@ -144,13 +145,13 @@ export function collectKnownSecrets(opts) {
         dir = parent;
     }
     // 2. package-manager credentials in the home directory
-    const npmrc = readIfFile(join(home, '.npmrc'));
+    const npmrc = readIfFile(join(home, '.npmrc'), opts.onUnreadable);
     if (npmrc) {
         for (const m of npmrc.matchAll(/_(?:authToken|auth|password)\s*=\s*(\S+)/g)) {
             found.push({ name: 'NPM_AUTH_TOKEN', value: m[1].replace(/^["']|["']$/g, '') });
         }
     }
-    const pypirc = readIfFile(join(home, '.pypirc'));
+    const pypirc = readIfFile(join(home, '.pypirc'), opts.onUnreadable);
     if (pypirc) {
         for (const m of pypirc.matchAll(/^\s*password\s*[:=]\s*(\S+)/gim)) {
             found.push({ name: 'PYPI_PASSWORD', value: m[1] });

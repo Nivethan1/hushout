@@ -9,12 +9,12 @@
  * and its dangerous-command list against the rewritten command, so a rewrite would hide the real command from them (observed, see
  * docs/agent-adapters.md).
  *
- * If redaction fails, the rest of that stream is withheld. The command never starts if the known secrets can't be read.
+ * If redaction fails, the rest of that stream is withheld. If a secrets file exists but can't be read, hushout says so and goes on.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { constants } from 'node:os';
-import { delimiter, extname, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, extname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { createRedactor, summarize } from './redact.js';
 import { collectKnownSecrets } from './secrets.js';
@@ -25,7 +25,14 @@ const IDLE_MS = 1000;
  * current folder, so a file in a repository can't stand in for a tool.
  */
 export function windowsCommand(command, args, env) {
-    const isFile = (p) => existsSync(p) && statSync(p).isFile();
+    const isFile = (p) => {
+        try {
+            return !lstatSync(p).isDirectory(); // lstat: Store apps (winget, python) are links that stat can't follow
+        }
+        catch {
+            return false;
+        }
+    };
     const exts = ['.exe', '.com', '.cmd', '.bat'];
     const withExt = (base) => (exts.includes(extname(base).toLowerCase()) ? [base] : exts.map((e) => base + e));
     const path = env['PATH'] ?? Object.entries(env).find(([k]) => k.toUpperCase() === 'PATH')?.[1] ?? '';
@@ -41,7 +48,9 @@ export function windowsCommand(command, args, env) {
         throw new Error(`${command} is a .cmd file, and cmd.exe would change an argument that contains one of " % ! ^ & | < >. Run the underlying program instead.`);
     }
     const quoted = [file, ...args].map((a) => `"${a.replace(/(\\+)$/, '$1$1')}"`).join(' ');
-    return { file: env['ComSpec'] ?? 'cmd.exe', args: ['/d', '/s', '/c', `"${quoted}"`], verbatim: true };
+    // A full path: a bare `cmd.exe` could be one from the current folder.
+    const cmd = win32.join(env['SystemRoot'] ?? env['SYSTEMROOT'] ?? 'C:\\Windows', 'System32', 'cmd.exe');
+    return { file: cmd, args: ['/d', '/s', '/c', `"${quoted}"`], verbatim: true };
 }
 /** Copy `from` to `to`, redacted. Resolves when everything has been written. */
 function pump(from, to, redactor) {
@@ -84,22 +93,23 @@ export async function execRedacted(command, args, env = process.env) {
     let known;
     let child;
     try {
-        known = collectKnownSecrets({ cwd: process.cwd(), env });
+        const onUnreadable = (path) => void process.stderr.write(`hushout: warning: can't read ${path}, so its values are only redacted if their format is known.\n`);
+        known = collectKnownSecrets({ cwd: process.cwd(), env, onUnreadable });
         const run = process.platform === 'win32' ? windowsCommand(command, args, env) : { file: command, args: [...args], verbatim: false };
         child = spawn(run.file, run.args, { stdio: ['inherit', 'pipe', 'pipe'], env, windowsVerbatimArguments: run.verbatim });
+        // Ctrl-C in a terminal reaches the command directly; anything sent only to hushout is passed on.
+        for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+            process.on(signal, () => {
+                if (signal !== 'SIGINT' || !process.stdin.isTTY)
+                    child.kill(signal);
+            });
+        }
         await new Promise((ok, fail) => child.once('spawn', ok).once('error', fail));
     }
     catch (err) {
         const missing = err.code === 'ENOENT' || /command not found/.test(err.message);
         process.stderr.write(`hushout: the command was not run: ${missing ? `command not found: ${command}` : err.message}\n`);
         return missing ? 127 : 126;
-    }
-    // Ctrl-C in a terminal reaches the command directly; anything sent only to hushout is passed on.
-    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-        process.on(signal, () => {
-            if (signal !== 'SIGINT' || !process.stdin.isTTY)
-                child.kill(signal);
-        });
     }
     const exit = new Promise((done) => child.once('exit', (code, signal) => done([code, signal])));
     const redactor = createRedactor(known);

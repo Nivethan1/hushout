@@ -85,6 +85,48 @@ describe('StreamRedactor', () => {
     assert.equal(s.push(`expected ${BEGIN}\nnow serving\n`) + s.idle(), `expected ${BEGIN}\nnow serving\n`);
   });
 
+  it('never releases the body of a long, prefixed, paused or single-line key', () => {
+    const body = (n: number) => Array.from({ length: n }, (_, i) => BODY + String(i).padStart(4, '0').repeat(10));
+    const end = '-----END ' + 'PRIVATE KEY-----';
+    const pgp = BEGIN.replace('PRIVATE KEY', 'PGP PRIVATE KEY BLOCK');
+    const cases = [
+      [BEGIN, ...body(5000), end].join('\n'),
+      [pgp, 'Charset: UTF-8', 'Comment: x', '', ...body(260), end.replace('PRIVATE KEY', 'PGP PRIVATE KEY BLOCK')].join('\n'),
+      ...['web-1 | ', '> ', '"', '    12\t'].map((p) => [BEGIN, ...body(60), end].map((l) => p + l).join('\n')),
+      'f '.repeat(126_500) + [BEGIN, ...body(210), end].join('\\n'),
+      'f '.repeat(126_500) + [BEGIN, ...body(5000), end].join('\\n'),
+    ];
+    for (const [c, text] of cases.entries()) {
+      for (const step of [61, 4096, 70_000]) {
+        const s = make();
+        let out = '';
+        for (let i = 0; i < text.length; i += step) {
+          out += s.push(text.slice(i, i + step));
+          if (i % 3 === 0) out += s.idle();
+        }
+        out += s.push('\nafter\n') + s.end();
+        assert.ok(!out.includes(BODY), `case ${c}, step ${step}`);
+        assert.match(out, /after\n$/);
+      }
+    }
+  });
+
+  it('keeps long lines intact around pauses and emoji, and waits for values after any amount of white space', () => {
+    const text = 'ab 🎉'.repeat(120_000);
+    for (const step of [4096, 8191, 60_001]) {
+      const s = make();
+      let out = '';
+      for (let i = 0; i < text.length; i += step) out += s.push(text.slice(i, i + step)) + s.idle();
+      out += s.end();
+      assert.ok(out === text && Buffer.from(out).toString() === out, `step ${step}`);
+    }
+    for (const gap of [' '.repeat(5000) + '\n', '\n\n']) {
+      const s = make();
+      const out = s.push(`API_TOKEN:${gap}`) + s.push('abc123def456ghi789\n') + s.end();
+      assert.ok(!out.includes('abc123def456ghi789'));
+    }
+  });
+
   it('handles very long lines in bounded memory and time', () => {
     const t = performance.now();
     const s = make();
@@ -160,8 +202,8 @@ describe('hushout exec', () => {
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, 'tool.cmd'), '@echo off\r\n');
     writeFileSync(join(dir, 'planted.cmd'), '@echo off\r\n');
-    assert.deepEqual(windowsCommand('tool', ['run', 'a b'], { PATH: bin, ComSpec: 'C:\\cmd.exe' }), {
-      file: 'C:\\cmd.exe',
+    assert.deepEqual(windowsCommand('tool', ['run', 'a b'], { PATH: bin, SystemRoot: 'C:\\Win', ComSpec: 'cmd.exe' }), {
+      file: 'C:\\Win\\System32\\cmd.exe',
       args: ['/d', '/s', '/c', `""${join(bin, 'tool.cmd')}" "run" "a b""`],
       verbatim: true,
     });
