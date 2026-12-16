@@ -16,6 +16,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - **Experimental, not a supported integration:** an adapter layer for other agents (`hushout hook --agent <name>`) and adapters
   for OpenAI Codex, GitHub Copilot CLI and OpenCode (a plugin), with `install`, `uninstall` and `doctor --agent <name>`. Claude Code behaviour is unchanged. Limits: [docs/agent-adapters.md](docs/agent-adapters.md).
 
+- **Experimental:** `hushout exec -- <command>` runs a command and redacts its output while it runs. It covers output that skips hooks
+  or that hooks can't change: long commands in Codex, background commands in Copilot CLI, failing commands in Claude Code. Read the limits
+  in [docs/agent-adapters.md](docs/agent-adapters.md) first; never approve `hushout exec` as a prefix.
+
 ### Changed
 - CI runs only for pull requests into `main`, so a stack of branches no longer starts the full matrix for each layer.
 - Invalid hook input now exits with status 1 instead of 0, so Claude Code shows the warning. It still never blocks a tool call.

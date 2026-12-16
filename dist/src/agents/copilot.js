@@ -98,7 +98,7 @@ export const copilot = {
         {
             what: 'output of commands that outlive their first wait (about 30 s) or run in the background',
             covered: 'partly',
-            note: 'redacted when the model reads it, NOT when Copilot adds it by itself after the command finishes',
+            note: 'redacted when the model reads it, NOT when Copilot adds it by itself after the command finishes; start such commands with `hushout exec -- <command>`',
         },
         { what: 'errors of other failed tools', covered: 'no', note: 'Copilot does not let hooks replace them, and can hide the full text from hushout' },
         { what: 'secrets typed into a prompt', covered: 'yes', note: "the prompt is blocked; Copilot's documentation does not promise this" },

@@ -46,10 +46,14 @@ export function encodedForms(value) {
     forms.delete(value);
     return [...forms];
 }
-export function createRedactor(known, rules = RULES) {
-    const variants = known
+/** Known values and their encoded forms, longest first. */
+export function knownForms(known) {
+    return known
         .flatMap((k) => [k, ...encodedForms(k.value).map((value) => ({ name: k.name, value }))])
         .sort((a, b) => b.value.length - a.value.length);
+}
+export function createRedactor(known, rules = RULES) {
+    const variants = knownForms(known);
     return {
         string(text, hits) {
             let out = text;

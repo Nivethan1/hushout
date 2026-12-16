@@ -42,8 +42,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # The official image, pinned; --redact keeps any finding's value out of the log.
-      - run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 git /repo --redact --no-banner
+      # The official image, pinned. -v names the rule, file and line; --redact keeps any finding's value out of the log.
+      - run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 git /repo --redact --no-banner -v
 
   dependency-review:
     name: Dependency review
