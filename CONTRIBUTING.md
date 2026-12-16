@@ -65,6 +65,8 @@ most needed: hushout has only been tested live on Windows so far. Anything confu
 
 - Keep them focused. Describe the problem first, then the change, and note anything you couldn't test.
 - `npm test` and `npm run typecheck` must pass, and `dist/src` must be rebuilt.
+- Put fake credentials in tests together at run time (see `test/fixtures.ts`). The secret scan reads every commit, so a literal that
+  looks like a token fails it even if a later commit removes it.
 - CI runs on Linux, Windows and macOS with Node 22, 24 and 26, plus CodeQL, a dependency review and a secret scan. It runs for pull
   requests into `main`; run `npm test` locally and push once when ready, rather than after every commit. If you
   change a pull request's base branch to `main`, push again to start the checks.

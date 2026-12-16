@@ -7,6 +7,7 @@ import type { Agent } from './agents/identify.js';
 import { ADAPTERS, agentInfo, AGENTS } from './agents/registry.js';
 import { hooksFile, installAgent, runAgentDoctor, uninstallAgent } from './agents/setup.js';
 import { runDoctor, type Check } from './doctor.js';
+import { execRedacted } from './exec.js';
 import { readStdin, runHookText } from './hook.js';
 import { install, uninstall } from './install.js';
 import { createRedactor, summarize, type Hits } from './redact.js';
@@ -29,6 +30,9 @@ Usage:
       EXPERIMENTAL support for another agent (${AGENTS.map((a) => a.agent).join(', ')}). It has known gaps: doctor lists them.
   hushout hook [--agent <name>]
       Hook entry point. Reads the hook event JSON on stdin (used by Claude Code, the default agent).
+  hushout exec -- <command> [args...]
+      EXPERIMENTAL. Run a command and redact its output while it runs, before an agent sees any of it. Keeps the exit status.
+      For commands whose output skips hooks in some agents: long-running, background or failing ones.
   hushout redact [--cwd <dir>]
       Redact stdin to stdout using the same rules. Handy for testing or piping logs.
   hushout scan [<dir>]
@@ -125,6 +129,15 @@ function hookAgent(args: string[]): Agent | undefined {
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...args] = argv;
+  if (cmd === 'exec') {
+    // hushout takes no options here: the rest is the command. `--` is optional because PowerShell removes it from npm's .ps1 launchers.
+    const [command, ...rest] = args[0] === '--' ? args.slice(1) : args;
+    if (!command || (args[0] !== '--' && command.startsWith('-'))) {
+      console.error('hushout: usage: hushout exec -- <command> [args...]. Nothing was run.');
+      return 2;
+    }
+    return execRedacted(command, rest);
+  }
   if (cmd !== undefined && cmd !== 'hook' && (args.includes('--help') || args.includes('-h'))) {
     console.log(HELP);
     return 0;
