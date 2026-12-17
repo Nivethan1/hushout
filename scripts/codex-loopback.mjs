@@ -65,6 +65,7 @@ for (const mode of ['raw', 'filtered']) {
       marker: t.includes('[REDACTED:env:LAB_SECRET]') });
     const request = summarize(JSON.stringify(requests));
     console.log(mode, requests.length, { request, rollout: summarize(rollouts) });
+    assert.deepEqual(summarize(rollouts), request, 'the saved rollout must independently match the expected request');
     results.push(request);
   } finally {
     server.close();

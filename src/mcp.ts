@@ -1,0 +1,81 @@
+import { isRecord } from './agents/identify.js';
+import { mapFields, type Hits, type Redactor } from './redact.js';
+import { isCodeReference } from './rules.js';
+
+// Only explicit credential names. Leave paging tokens, identifiers and code references alone.
+const CREDENTIAL_FIELD = /^(?:access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|client[_-]?secret|password|passwd|aws[_-]?secret[_-]?access[_-]?key)$/i;
+const OPAQUE_VALUE = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_+.~\/=-]{12,}$/;
+
+// MCP can send the same value both in structuredContent and in a human-readable
+// text block. Discover credentials before rendering any sibling, regardless of order.
+function credentials(output: unknown): string[] {
+  const values = new Set<string>();
+  let total = 0;
+  function visit(value: unknown, depth: number) {
+    if (!value || typeof value !== 'object') return;
+    if (depth > 128) throw new Error('structured response too deep');
+    if (Array.isArray(value)) {
+      for (const child of value) visit(child, depth + 1);
+      return;
+    }
+    for (const [k, v] of Object.entries(value)) {
+      if (typeof v !== 'string') visit(v, depth + 1);
+      else if (CREDENTIAL_FIELD.test(k) && OPAQUE_VALUE.test(v) && !isCodeReference(v) && !values.has(v)) {
+        total += v.length;
+        if (values.size >= 128 || total > 65536) throw new Error('too many credential values');
+        values.add(v);
+      }
+    }
+  }
+  visit(output, 1);
+  return [...values].sort((a, b) => b.length - a.length);
+}
+
+export function redactStructuredOutput(output: unknown, r: Redactor, hits: Hits): string {
+  if (typeof output === 'string') return r.string(output, hits);
+  const values = credentials(output);
+  function clean(text: string) {
+    // A shorter match inside a credential must not reveal the remainder of the field.
+    if (values.includes(text)) {
+      hits.set('credential-field', (hits.get('credential-field') ?? 0) + 1);
+      return '[REDACTED:credential-field]';
+    }
+    let result = r.string(text, hits);
+    for (const value of values) {
+      if (!result.includes(value)) continue;
+      const parts = result.split(value);
+      hits.set('credential-field', (hits.get('credential-field') ?? 0) + parts.length - 1);
+      result = parts.join('[REDACTED:credential-field]');
+    }
+    return result;
+  }
+  return JSON.stringify(output, (_, value: unknown) => {
+    if (isRecord(value)) return mapFields(value, clean, (_, v) => v);
+    return typeof value === 'string' ? clean(value) : value;
+  });
+}
+
+// For servers we control. Filter a single text tool result before giving it to
+// the MCP SDK. Never process a JSON-RPC envelope or transport stream as text.
+export function redactMcpResult(text: string, r: Redactor, hits: Hits): string {
+  try {
+    const result: unknown = JSON.parse(text, (_, value: unknown) => {
+      if (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))) {
+        throw new Error();
+      }
+      return value;
+    });
+    if (!isRecord(result) || Object.keys(result).some(k => !['content', 'structuredContent', 'isError'].includes(k)) ||
+        !Array.isArray(result['content']) ||
+        !result['content'].every(v => isRecord(v) && v['type'] === 'text' && typeof v['text'] === 'string') ||
+        ('structuredContent' in result && !isRecord(result['structuredContent'])) ||
+        ('isError' in result && typeof result['isError'] !== 'boolean')) throw new Error();
+    const rendered = redactStructuredOutput(result, r, hits);
+    // A known value can equal a structural property name. Do not return a broken result.
+    const out = JSON.parse(rendered);
+    if (!Array.isArray(out.content) || Object.keys(result).some(k => !Object.hasOwn(out, k))) throw new Error();
+    return rendered;
+  } catch {
+    throw new Error('withheld MCP result: expected a supported text tool result that can be safely processed');
+  }
+}

@@ -11,6 +11,8 @@ import { execRedacted } from './exec.js';
 import { readStdin, runHookText } from './hook.js';
 import { claudeHookCommand, install, uninstall } from './install.js';
 import { createRedactor, summarize, type Hits } from './redact.js';
+import { scanCodex } from './codex-scan.js';
+import { redactMcpResult } from './mcp.js';
 import { scanTranscripts } from './scan.js';
 import { collectKnownSecrets } from './secrets.js';
 
@@ -33,6 +35,10 @@ Usage:
       For commands whose output skips hooks in some agents: long-running, background or failing ones.
   hushout redact [--cwd <dir>]
       Redact stdin to stdout using the same rules. Handy for testing or piping logs.
+  hushout redact --mcp-result [--cwd <dir>]
+      Filter a single text MCP tool result before returning it from your server. Never pipe a protocol stream here.
+  hushout scan --agent codex
+      Check local Codex records under CODEX_HOME (default ~/.codex). Only file counts are printed.
   hushout scan [<dir>]
       Read-only: count secrets already stored in agent transcripts (default ~/.claude/projects).
       Prints rule names and counts, never values.
@@ -48,8 +54,8 @@ function arg(args: string[], name: string): string | undefined {
 const OPTIONS: Record<string, Record<string, boolean>> = {
   install: { '--user': false, '--project': false, '--local': false, '--settings': true, '--command': true, '--agent': true },
   uninstall: { '--user': false, '--project': false, '--local': false, '--settings': true, '--agent': true },
-  redact: { '--cwd': true },
-  scan: {},
+  redact: { '--cwd': true, '--mcp-result': false },
+  scan: { '--agent': true },
   doctor: { '--agent': true },
 };
 
@@ -82,6 +88,7 @@ function checkArgs(cmd: string, args: string[]): string | undefined {
   const scopes = ['--user', '--project', '--local', '--settings'].filter((s) => args.includes(s));
   if (scopes.length > 1) return `choose one of ${scopes.join(', ')}`;
   const agent = arg(args, '--agent');
+  if (cmd === 'scan' && agent !== undefined && (agent !== 'codex' || args.length !== 2)) return 'use scan --agent codex without a directory';
   if (agent !== undefined) {
     const names = ['claude', ...AGENTS.map((a) => a.agent)];
     if (!names.includes(agent)) return `--agent must be one of ${names.join(', ')}`;
@@ -179,11 +186,17 @@ async function main(argv: string[]): Promise<number> {
     case 'redact': {
       const hits: Hits = new Map();
       const known = collectKnownSecrets({ cwd: arg(args, '--cwd') ?? process.cwd() });
-      process.stdout.write(createRedactor(known).string(await readStdin(), hits));
+      const text = await readStdin();
+      const r = createRedactor(known);
+      process.stdout.write(args.includes('--mcp-result') ? redactMcpResult(text, r, hits) : r.string(text, hits));
       if (hits.size) process.stderr.write(`hushout: redacted ${summarize(hits)}\n`);
       return 0;
     }
     case 'scan': {
+      if (arg(args, '--agent') === 'codex') {
+        const root = process.env['CODEX_HOME'] || join(homedir(), '.codex');
+        return scanCodex(root, createRedactor(collectKnownSecrets({ cwd: process.cwd() })));
+      }
       const root = resolve(args[0] ?? join(homedir(), '.claude', 'projects'));
       const known = collectKnownSecrets({ cwd: process.cwd() });
       const reports = scanTranscripts(root, known);
