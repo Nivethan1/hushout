@@ -50,7 +50,7 @@ The interactive fixture sent a harmless reply. Never type a credential at an int
   Run `hushout scan --agent codex` from the relevant project to check selected files in CODEX_HOME
   (default ~/.codex). The command reads current and archived sessions, history, session index, the default
   TUI log and versioned state, thread_history and logs SQLite files, WALs and journals. It reports file counts
-  only. Exit 0 means no match in checked data, 1 possible exposure, 2 incomplete or no selected files.
+  only. Exit 0 means no match in checked data, 1 possible exposure (even if some records were unavailable), 2 incomplete or no selected files.
   This is a raw UTF-8 search with 8 KiB overlap, without opening a database connection. Other locations,
   encodings, fragmented values, changing files and unrecognised secrets may escape detection. Stale data
   and false positives can be counted. Rotate exposed credentials. No records are modified.
@@ -59,7 +59,9 @@ The interactive fixture sent a harmless reply. Never type a credential at an int
   error without raw content. Do this for both success and failure. The filter accepts text content,
   optional structuredContent and isError. It can change keys, types expected by downstream consumers
   or numeric precision. Validate your result schema. Do not wrap a JSON-RPC stream or a third-party server.
-  Binary content and other envelopes are unsupported.
+  Binary content and other envelopes are unsupported. Structured fields are recognised only under a few
+  names (`password`, `api_key`, `access_token` and similar) and only with letters, digits and `_+.~/=-`; values from `.env`
+  and known token formats are redacted anywhere. Other credentials in structured data can pass.
 
 ## Why a completion hook cannot fix every return
 

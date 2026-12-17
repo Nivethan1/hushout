@@ -43,15 +43,21 @@ export function redactStructuredOutput(output, r, hits) {
             hits.set('credential-field', (hits.get('credential-field') ?? 0) + 1);
             return '[REDACTED:credential-field]';
         }
-        let result = r.string(text, hits);
+        // Copies of credential values first: if a rule rewrote part of a copy first, the rest would no longer match and would leak.
+        let pieces = [text];
+        let copies = 0;
         for (const value of values) {
-            if (!result.includes(value))
-                continue;
-            const parts = result.split(value);
-            hits.set('credential-field', (hits.get('credential-field') ?? 0) + parts.length - 1);
-            result = parts.join('[REDACTED:credential-field]');
+            pieces = pieces.flatMap((piece) => {
+                if (piece === null || !piece.includes(value))
+                    return [piece];
+                const split = piece.split(value);
+                copies += split.length - 1;
+                return split.flatMap((part, i) => (i ? [null, part] : [part]));
+            });
         }
-        return result;
+        if (copies)
+            hits.set('credential-field', (hits.get('credential-field') ?? 0) + copies);
+        return pieces.map((piece) => (piece === null ? '[REDACTED:credential-field]' : r.string(piece, hits))).join('');
     }
     return JSON.stringify(output, (_, value) => {
         if (isRecord(value))

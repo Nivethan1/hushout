@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { it } from 'node:test';
@@ -81,6 +81,13 @@ it('Codex scan checks archives, nested rollouts and SQLite WAL bytes without pri
   assert.equal(call(['scan', '--agent', 'codex', cwd]).status, 2);
 });
 
+it('a possible exposure is reported as such even when the scan is incomplete', () => {
+  symlinkSync(home, join(cx, 'sessions', 'linked'), 'junction'); // not followed, so the scan is incomplete
+  const r = call(['scan', '--agent', 'codex']);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /incomplete/);
+});
+
 it('doctor rejects asynchronous Codex hooks that cannot block a result', () => {
   assert.equal(call(['install', '--agent', 'codex']).status, 0);
   const file = join(cx, 'hooks.json');
@@ -96,6 +103,17 @@ it('a shorter known substring cannot expose the remainder of a structured creden
   const r = call(['redact', '--mcp-result'], JSON.stringify({ content: [], structuredContent: { password: value + fake } }));
   assert.equal(r.status, 0);
   assert.equal(JSON.parse(r.stdout).structuredContent.password, marker);
+});
+
+// Review of Mission 002: the copy in text lost only the known part, and the rest was sent.
+it('a copy of a credential field in text is replaced whole, even when part of it is a known value', () => {
+  const tool_response = { content: [{ type: 'text', text: 'copy ' + value + fake + ' end' }], structuredContent: { password: value + fake } };
+  const r = call(['redact', '--mcp-result'], JSON.stringify(tool_response));
+  assert.equal(r.status, 0);
+  assert.ok(!r.stdout.includes(fake), 'filter');
+  assert.equal(JSON.parse(r.stdout).content[0].text, 'copy ' + marker + ' end');
+  const hook = runHook({ ...PAYLOADS.codex('', cwd), tool_name: 'mcp__lab__read', tool_response }, { LAB_SECRET: value }, home, 'codex').output;
+  assert.ok(!JSON.stringify(hook).includes(fake), 'hook');
 });
 
 it('Codex withholds excessive credential collections instead of returning an unscanned tail', () => {

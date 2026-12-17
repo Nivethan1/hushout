@@ -77,7 +77,8 @@ export async function scanCodex(root: string, r: Redactor): Promise<number> {
   if (found) console.log('Review locally and rotate exposed credentials. No records were changed.');
   if (incomplete || !groups.size) {
     console.error('Codex scan incomplete: no records or some records unavailable. Check CODEX_HOME and access.');
-    return 2;
+    // A possible exposure outranks an incomplete scan: scripts that check for 1 must not miss it.
+    if (!found) return 2;
   }
   return found ? 1 : 0;
 }
