@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.2]: 2026-12-18
+
 ### Security
 Found in a second, independent session with GPT-6.3 Astra (in OpenAI Codex), reproduced on 0.5.1 before the fixes went in.
 - Known values are also recognised in **hexadecimal**, in form encoding, with lowercase percent escapes, and in base64 of the value
@@ -16,7 +18,7 @@ Found in a second, independent session with GPT-6.3 Astra (in OpenAI Codex), rep
 - Error messages about an invalid settings file no longer quote the file, which could contain a secret.
 - **Windows: `hushout exec` changed commands for Git Bash programs** (0.4.0 to 0.5.1). Git Bash, MSYS2 and Cygwin programs read their
   command line by other rules than Node quotes for, so pairs of backslashes were halved: `hushout exec -- bash -c '…'` could run an escaped
-  `\$(…)` as a command, or use `\server` paths as `\server` with one backslash. Arguments now reach them exactly as written.
+  `\$(…)` as a command, or turn `\\server` paths into `\server`. Arguments now reach them exactly as written.
 
 ### Changed
 - `hushout doctor --agent codex` checks matcher, hook type, timeout and duplicates of the registered hooks, tests prompt blocking and the
@@ -26,6 +28,14 @@ Found in a second, independent session with GPT-6.3 Astra (in OpenAI Codex), rep
 ### Fixed
 - Code references after a credential name, such as `config.db1.password` or `src/auth2/keys.ts`, are no longer taken for credentials. One
   blocked a harmless prompt. Values known from `.env` are still redacted whatever they look like.
+
+### Codex (experimental), from a third GPT-6.3 Astra session
+- Credentials in structured MCP results are also replaced where the same value is copied into text or map keys; results with too many,
+  too long or too deeply nested credential values are withheld.
+- `hushout redact --mcp-result` filters one MCP tool result in a server you run, before Codex receives it.
+- `hushout scan --agent codex` counts known values in Codex's local records (sessions, logs, databases) without printing them.
+- `hushout doctor --agent codex` rejects hooks registered as asynchronous, which can't block output.
+- Tested on Windows with Codex CLI 0.178.0, owner-trusted hooks and a local mock model: see [docs/codex.md](docs/codex.md).
 
 ### Added
 - `scripts/live-agents.mjs` and a CI workflow: real Claude Code and Codex on Windows, macOS and Linux against a local mock model.
