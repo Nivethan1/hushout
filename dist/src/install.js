@@ -28,12 +28,16 @@ export const MARKER = 'hushout';
  * invisible to `doctor` and left behind by `uninstall`.
  */
 export function isHushoutCommand(command) {
-    if (typeof command !== 'string' || !/ hook\b/.test(command))
+    if (typeof command !== 'string')
         return false;
-    if (command.includes(MARKER))
+    // Match the whole invocation. A project path, an argument or another command can also mention hushout.
+    const match = /^(?:& )?(?:(?:npx (?:-y )?)?hushout|(?:"[^"]+"|[^\s"]+) "([^"]*[\\/]cli\.js)") hook(?: --agent \w+(?: --event \w+)?)?$/.exec(command.trim());
+    if (!match)
+        return false;
+    const script = match[1];
+    if (!script || /(?:^|[\\/])hushout[\\/](?:dist[\\/]src[\\/])?cli\.js$/.test(script))
         return true;
-    const script = /"([^"]*[\\/]dist[\\/]src[\\/]cli\.js)"/.exec(command)?.[1];
-    if (!script || basename(script) !== 'cli.js')
+    if (!/[\\/]dist[\\/]src[\\/]cli\.js$/.test(script))
         return false;
     try {
         const pkg = JSON.parse(readFileSync(join(dirname(script), '..', '..', 'package.json'), 'utf8'));
@@ -85,8 +89,9 @@ function load(path) {
             throw new Error('not an object');
         return parsed;
     }
-    catch (e) {
-        throw new Error(`${path} is not valid JSON (${e.message}); not modifying it.`);
+    catch {
+        // Node's JSON parser can include input fragments (and credentials) in its message.
+        throw new Error(`${path} is not valid JSON; not modifying it.`);
     }
 }
 /**

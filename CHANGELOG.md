@@ -5,9 +5,51 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+Found in a second, independent session with GPT-6.3 Astra (in OpenAI Codex), reproduced on 0.5.1 before the fixes went in.
+- Known values are also recognised in **hexadecimal**, in form encoding, with lowercase percent escapes, and in base64 of the value
+  plus a line ending (`echo "$KEY" | base64`).
+- A broken Unicode character in one secret no longer switches off prompt scanning for all others.
+- **Codex (experimental):** opaque values under names such as `access_token` in structured tool results are redacted, and so are
+  secrets used as field names. Results nested too deeply to check are withheld.
+- **Codex:** removing a marker in one place no longer lets a patch add one elsewhere.
+- Error messages about an invalid settings file no longer quote the file, which could contain a secret.
+
+### Changed
+- `hushout doctor --agent codex` checks matcher, hook type, timeout and duplicates of the registered hooks, tests prompt blocking and the
+  patch guard, and says so when prompt scanning is off.
+- Scanning time hardly depends on the number of known secrets any more: 2,000 values in a 4 MB output took 0.3 s instead of 3.6 s.
+
+### Fixed
+- Code references after a credential name, such as `config.db1.password` or `src/auth2/keys.ts`, are no longer taken for credentials. One
+  blocked a harmless prompt. Values known from `.env` are still redacted whatever they look like.
+
 ### Added
 - **Experimental:** `hushout install --protect-shell` redacts the output of failed, background and timed-out Bash commands in Claude Code,
   which hooks can't change. Permission rules still see the original command. Off by default; limits: [docs/protect-shell.md](docs/protect-shell.md).
+- `scripts/live-agents.mjs` and a CI workflow: real Claude Code and Codex on Windows, macOS and Linux against a local mock model.
+
+## [0.5.1]: 2026-12-17
+
+### Added
+- Opaque tokens in `Authorization: Bearer …`, `x-api-key: …` and similar headers are redacted, as printed by `curl -v` or request logs.
+  Before, only tokens with a known format or from `.env` were caught there.
+- Quoted passwords that contain symbols, such as `"password": "…&…!"`, are redacted.
+- Passwords in URLs without a user name (`redis://:…@host`), secrets in JSON inside a JSON string, and names that end in `_PAT`. Found by
+  running the synthetic test cases of [secret-redaction](https://github.com/ZviBaratz/secret-redaction) against hushout.
+
+### Fixed
+- Paging cursors (`nextPageToken`, `page_token`, AWS `NextToken`) are no longer redacted as secrets. An agent could not fetch the next page
+  of a list. Found while reading Gmail results with hushout on. Values known from `.env` are still redacted under any name.
+
+### Security
+Defects found by an audit with GPT-6.3 Astra (in OpenAI Codex), each reproduced separately before the fix went in. All of
+them affect 0.5.0.
+- **`hushout install` and `uninstall` could remove another tool's hook** when its command contained both `hushout` (for example in a
+  folder name) and the word `hook`. If that hook denied commands, its protection was lost. Only hushout's own commands are replaced now.
+- Secrets used as JSON property names are redacted, and text nested under an image label is checked.
+- Every password in a comma-separated list of connection URLs is redacted, not only the first.
+- Colour codes between a name and its value, or inside a token, no longer hide it.
 
 ## [0.5.0]: 2026-12-16
 

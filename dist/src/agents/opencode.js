@@ -18,7 +18,7 @@
 import { join } from 'node:path';
 import { countMarkers } from '../markers.js';
 import { promptScanMode, secretFileMentions } from '../prompt.js';
-import { createRedactor, redactDeep } from '../redact.js';
+import { createRedactor, mapFields, redactDeep } from '../redact.js';
 import { collectKnownSecrets } from '../secrets.js';
 import { patchMarkers } from './codex.js';
 import { isRecord } from './identify.js';
@@ -115,7 +115,7 @@ function redactBody(body, cwd, env) {
             return v.map((x) => walk(x, visit));
         if (!isRecord(v) || FROM_MODEL.has(v['type']) || 'thoughtSignature' in v)
             return v;
-        return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, FROM_MODEL_KEYS.has(k) ? x : walk(x, visit)]));
+        return mapFields(v, visit, (k, x) => FROM_MODEL_KEYS.has(k) ? x : walk(x, visit));
     };
     const content = (o, visit) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, CONTENT.has(k) ? walk(v, visit) : k === 'request' && isRecord(v) ? content(v, visit) : v]));
     content(body, (s) => (texts.push(s), s));

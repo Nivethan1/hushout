@@ -1,5 +1,7 @@
 # Try hushout safely (10 minutes)
 
+For Claude Code. Using Codex, OpenCode or Copilot CLI? See [try-other-agents.md](try-other-agents.md).
+
 Use a throwaway project with **fake** credentials, so nothing real is ever at stake. Every command here works on Windows, macOS and
 Linux.
 
@@ -61,4 +63,4 @@ Then delete the demo folder. To protect all your projects, install without `--sc
 ## 6. Tell us how it went
 
 A [test report](https://github.com/Nivethan1/hushout/issues/new?template=test-report.yml) takes 5 minutes and is genuinely useful,
-especially from **macOS and Linux**, where hushout hasn't been tested live yet. Never include real secret values.
+especially from **macOS and Linux**, where hushout hasn't been tested with a real model yet. Never include real secret values.

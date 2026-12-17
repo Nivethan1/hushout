@@ -1,14 +1,15 @@
 # hushout
 
-**Keep your secrets out of AI coding conversations.**
+**Open-source credential protection for AI coding agents.** Local processing. Open-source transparency. Built for developers.
 
 [![npm](https://img.shields.io/npm/v/hushout)](https://www.npmjs.com/package/hushout)
 [![CI](https://github.com/Nivethan1/hushout/actions/workflows/ci.yml/badge.svg)](https://github.com/Nivethan1/hushout/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18205/badge)](https://www.bestpractices.dev/projects/18205)
 
-hushout is a free, open-source security plugin for [Claude Code](https://code.claude.com/docs/en/hooks). It helps keep API keys,
-passwords and access tokens out of the conversation with the model.
+hushout helps keep API keys, passwords and access tokens out of the conversation with the model. It is a free plugin for
+[Claude Code](https://code.claude.com/docs/en/hooks), with experimental adapters for OpenAI Codex, GitHub Copilot CLI and OpenCode
+([compatibility](docs/compatibility.md)).
 
 - It **redacts recognised secrets** from tool output (commands, file reads, searches, MCP tools) before Claude sees them.
 - It **blocks prompts** that contain a secret or attach a secret file such as `@.env`.
@@ -100,7 +101,8 @@ If nothing matches, hushout prints nothing and Claude Code uses the original out
 1. **Exact values you actually have.** It reads the `.env*` files in the working directory and its parents (templates like
    `.env.example` are skipped), auth tokens in `~/.npmrc`, passwords in `~/.pypirc`, and secret-named environment variables. Those
    values are redacted wherever they appear, even custom tokens with no recognisable format. Their **JSON-escaped**, **URL-encoded**
-   and **base64/base64url** forms are covered too; base64 only for values of 8+ characters, so short strings can't match by chance.
+   **base64/base64url** and **hexadecimal** forms are covered too; the last two only for values of 8+ characters, so short strings
+   can't match by chance.
 2. **Known credential formats:**
    - private keys: PEM and PGP, including a key cut off before its END line (e.g. `head -5 id_rsa`);
    - API keys and tokens from Anthropic, OpenAI, GitHub, GitLab, AWS, Stripe, Slack, Google and npm, plus Supabase secret keys and JWTs;
@@ -154,7 +156,8 @@ model provider.
 
 | | |
 |---|---|
-| Automated tests | 466 tests on Windows, macOS and Linux, Node 22, 24 and 26 ([CI](https://github.com/Nivethan1/hushout/actions/workflows/ci.yml)) |
+| Automated tests | 517 tests on Windows, macOS and Linux, Node 22, 24 and 26 ([CI](https://github.com/Nivethan1/hushout/actions/workflows/ci.yml)) |
+| Real agents, mock model | Claude Code 2.1.351 and Codex 0.177.4 on Windows, macOS and Linux, with and without hushout ([what was covered](docs/compatibility.md)) |
 | Live Claude Code sessions | Claude Code 2.1.337, 2.1.339 and 2.1.348, **Windows only** so far; macOS and Linux [test reports](docs/try-it.md) are welcome |
 | Performance | about 80–100 ms per hook call including Node start-up; linear in output size, including crafted worst-case input ([benchmarks](docs/benchmarks.md)) |
 | Releases | built and published by GitHub Actions with signed npm [provenance](https://docs.npmjs.com/generating-provenance-statements) |
@@ -201,12 +204,13 @@ credentials where an agent can read them.
 
 - **Failed tool calls are not redacted** ([details](#failed-commands)). Pair hushout
   with deny rules that keep the agent away from secret files, e.g. Claude Code `permissions.deny` entries for `Read(./.env*)` and
-  `Bash(cat .env*)`. Read rules don't cover Bash, and no Bash rule can list every way to print a file. For sandboxed Bash, Claude
+  `Bash(cat .env*)`. Read rules also cover file commands Claude Code recognises, such as `cat`, but not a script that opens the file
+  itself, and no Bash rule can list every way to print a file. For sandboxed Bash, Claude
   Code's `sandbox.credentials` settings can deny or mask credentials.
 - **It doesn't stop the tool from running.** A command that sends a secret over the network has already done so.
 - **Telemetry still sees the original.** Per the Claude Code docs, `updatedToolOutput` "only changes what Claude sees". OpenTelemetry
   spans and analytics capture the original output.
-- **Transformed secrets** (hex, split across lines, partially printed, base64 of a value mixed with other text) are missed unless
+- **Transformed secrets** (split across lines, partially printed, base64 of a value mixed with other text) are missed unless
   they match a pattern.
 - **Prompts are checked, not cleaned.** A secret hushout doesn't recognise goes through. A blocked prompt may remain in Claude
   Code's local files, and pasted images aren't checked.
@@ -235,8 +239,8 @@ memory for the duration of one hook call, and never writes, logs or prints them.
 
 ## Other coding agents
 
-hushout supports **Claude Code only** today. The long-term goal is credential protection for AI coding agents in general: one
-shared redaction engine with a small adapter per agent. An agent counts as supported only once it is listed as **Supported** here.
+hushout supports **Claude Code only** today. The goal is credential protection for AI coding agents in general, independent of any one
+provider: one shared redaction engine with a small adapter per agent. What was tested where: [compatibility](docs/compatibility.md). An agent counts as supported only once it is listed as **Supported** here.
 
 | Agent | Status | Can a hook replace tool output before the model sees it? |
 |---|---|---|
@@ -247,7 +251,7 @@ shared redaction engine with a small adapter per agent. An agent counts as suppo
 | OpenCode 2.x | Experimental | Yes: a plugin can rewrite tool results and model requests; the plugin API is still changing |
 | Cursor, Devin (formerly Windsurf), Kiro | Not yet | No general output replacement (Cursor: MCP tools only) |
 
-The experimental adapters are for trying out, not for relying on: they were tested on Windows only and each has known gaps, listed in
+The experimental adapters are for trying out, not for relying on: their automatic protection was tested on Windows only and each has known gaps, listed in
 [docs/agent-adapters.md](docs/agent-adapters.md). They need the npm install and are off until you run, for example,
 `hushout install --agent opencode`.
 
@@ -261,7 +265,7 @@ Tracking: [#17](https://github.com/Nivethan1/hushout/issues/17).
 ## Help test hushout
 
 The most useful contribution right now needs no code: **run the [10-minute walkthrough](docs/try-it.md) on macOS or Linux** and
-[send a test report](https://github.com/Nivethan1/hushout/issues/new/choose). Live sessions have only been verified on Windows so far.
+[send a test report](https://github.com/Nivethan1/hushout/issues/new/choose). On macOS and Linux, hushout has run with real agents and a mock model, but not yet in anyone's daily work.
 
 ## Contributing
 

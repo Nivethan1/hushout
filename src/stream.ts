@@ -10,7 +10,7 @@
  * Raw text is kept until its line is complete, and released text is never taken back. If later text shows that something released
  * was part of a secret, the rest of that secret is replaced.
  */
-import { knownForms, type Hits, type Redactor } from './redact.js';
+import { knownForms, withoutColors, type Hits, type Redactor } from './redact.js';
 import type { KnownSecret } from './secrets.js';
 
 const MAX_PENDING = 256 * 1024;
@@ -28,11 +28,14 @@ const KEY_HEADER = /^\s*$|^(?:.{0,60}\s)?(?:Version|Comment|Hash|Charset|Message
 const LINE_END = /\r\n?|\n|(?:\\r)?\\n/;
 const KEY_END = /-----END (?:[A-Z0-9]+ )?PRIVATE KEY(?: BLOCK)?-----/g;
 /** A name or keyword whose value may follow on the next line. Mirrors the rules that allow white space before the value. */
-const OPEN_NAME = /(?:(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY)[A-Za-z0-9_]{0,100}["']? ?(?:[:=] ?["']?)?|Basic ?|"auth" ?:? ?"?) ?$/i;
+const OPEN_NAME = /(?:(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY|_PAT)[A-Za-z0-9_]{0,100}(?:\\{0,3}["'])? ?(?:[:=] ?(?:\\{0,3}["'])?)?|(?:Basic|Bearer) ?|(?:api-?key|-token)["']? ?: ?["']?|"auth" ?:? ?"?) ?$/i;
 
 /** A secret without white space that may still be unfinished at the end of the text, however long it is already. */
 const OPEN_WORD =
-  /(?:(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2}|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]+:[^\s@'"/]*|(?:\bBasic\s+|"auth"\s*:\s*")[A-Za-z0-9+/]*)$/i;
+  /(?:(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2}|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:[^\s@'"/]*@?|\bBearer[ \t]+[\w.~+/=-]*|(?:\bBasic\s+|"auth"\s*:\s*")[A-Za-z0-9+/]*)$/i;
+/** The value of a secret name, still too short to be recognised, or a quoted password that only lacks its closing quote. */
+const OPEN_VALUE =
+  /(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY|_PAT)[A-Za-z0-9_]{0,100}(?:\\{0,3}["'])?\s{0,8}[:=]\s{0,8}(?:\\{0,3}["'])?[^"'\s\\]{1,256}$/i;
 /** Where a word that is being dropped ends at the latest: after it, another secret may begin. */
 const WORD_END = /[\s"'`,;|<>(){}[\]]|-----BEGIN /;
 
@@ -43,6 +46,7 @@ function notKeyLines(lines: readonly string[], count = 0): number {
 }
 
 function endsWithOpenName(text: string): boolean {
+  text = withoutColors(text);
   let end = text.length;
   while (end > 0 && /\s/.test(text[end - 1]!)) end--;
   return OPEN_NAME.test(text.slice(Math.max(0, end - 2000), end).replace(/\s+/g, ' ').slice(-300));
@@ -103,7 +107,9 @@ export class StreamRedactor {
    */
   flush(): string {
     const text = this.pending;
-    if (this.skipping || !text || text.length > MAX_PENDING / 4 || this.isOpen(text) || OPEN_WORD.test(text)) return '';
+    if (this.skipping || !text || text.length > MAX_PENDING / 4 || this.isOpen(text)) return '';
+    const visible = withoutColors(text);
+    if (/\x1b(?:\[[0-9;:]*)?$/.test(text) || OPEN_WORD.test(visible) || OPEN_VALUE.test(visible)) return '';
     const start = (v: string) => {
       for (let n = Math.min(v.length - 1, text.length); n >= 4; n--) if (text.endsWith(v.slice(0, n))) return true;
       return false;

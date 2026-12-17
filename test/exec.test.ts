@@ -44,6 +44,9 @@ const PIECES = [
   `API_TOKEN=\n"${VALUE}"`,
   `Authorization: Basic ${Buffer.from('user:pa55word!').toString('base64')}`,
   DB_URL,
+  `Authorization: Bearer ${VALUE}`,
+  `x-api-key: ${VALUE}`,
+  `"password": "${URL_PASSWORD}&3!"`,
   'plain words', 'PORT=3000', '\n', '\r\n', '\r', ' ', '\t', 'ünïcödé 🎉', 'first-line\n', 'correct horse ', 'TOKEN', 'a'.repeat(50),
 ];
 
@@ -74,6 +77,42 @@ describe('StreamRedactor', () => {
         assert.match(out, /^before [\s\S]*next$/);
       }
     }
+  });
+
+  it('redacts coloured assignments at every chunk boundary, including inside a colour code', () => {
+    const red = '\x1b[31m';
+    const reset = '\x1b[0m';
+    const start = red + 'log' + reset + ' API_TOKEN=' + red;
+    const text = start + VALUE + reset + '\r';
+    for (let i = 0; i <= text.length; i++) {
+      const s = make();
+      const out = s.push(text.slice(0, i)) + s.idle() + s.push(text.slice(i)) + s.end();
+      assert.equal(out, start + '[REDACTED:secret-assignment]' + reset + '\r', 'split at ' + i);
+    }
+    const s = make();
+    assert.equal(s.push('API_TOKEN=' + red + '\r') + s.push(VALUE + reset + '\r') + s.end(),
+      'API_TOKEN=' + red + '\r[REDACTED:secret-assignment]' + reset + '\r');
+  });
+
+  it('holds passwords across a flush until the URL host or closing quote arrives', () => {
+    for (const text of [DB_URL, 'password="' + URL_PASSWORD + '!"', "clientSecret = '" + URL_PASSWORD + "!'"]) {
+      for (let i = 0; i <= text.length; i++) {
+        const s = make();
+        const out = s.push(text.slice(0, i)) + s.idle() + s.flush() + s.push(text.slice(i)) + s.end();
+        assert.equal(out, whole(text), 'split at ' + i);
+      }
+    }
+  });
+
+  it('holds the first characters of a token across a flush', () => {
+    for (const text of ['API_TOKEN=' + VALUE, 'API_TOKEN=\x1b[32m' + VALUE, '"api_key": "' + VALUE]) {
+      for (let i = text.indexOf(VALUE) + 4; i < text.length; i++) {
+        const s = make();
+        assert.ok(!(s.push(text.slice(0, i)) + s.flush()).includes(VALUE.slice(0, 4)), 'split at ' + i);
+      }
+    }
+    const s = make();
+    assert.equal(s.push('3 tests failed') + s.flush(), '3 tests failed');
   });
 
   it('never lets a secret through with random splits and pauses', () => {

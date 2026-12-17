@@ -1,0 +1,49 @@
+name: Live agents
+
+# Real Claude Code and Codex against a mock model on the runner: no login, no API key, no secrets. See scripts/live-agents.mjs.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: [src/**, scripts/live-agents.mjs, .github/workflows/live-agents.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-agents-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        agent: [claude, codex]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci && npm run build
+      - name: Install the agent (pinned, outside the checkout)
+        env:
+          PACKAGE: ${{ matrix.agent == 'claude' && '@anthropic-ai/claude-code@2.1.351' || '@openai/codex@0.177.4' }}
+        run: npm install --prefix "$RUNNER_TEMP/agent" --no-audit --no-fund "$PACKAGE"
+      - name: Run the agent with and without hushout
+        env:
+          AGENT: ${{ matrix.agent }}
+        run: |
+          exe="$RUNNER_TEMP/agent/node_modules/.bin/$AGENT"
+          if [ "$RUNNER_OS" = Windows ]; then exe="$(find "$(cygpath "$RUNNER_TEMP")/agent/node_modules" -name "$AGENT.exe" | head -n 1)"; exe="$(cygpath -w "$exe")"; fi
+          echo "agent: $exe"
+          node scripts/live-agents.mjs "--$AGENT" "$exe"

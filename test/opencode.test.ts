@@ -148,6 +148,16 @@ describe('OpenCode plugin: what the model provider finally receives', () => {
     assert.equal(e.request.headers.get('content-length'), null);
   });
 
+  it('redacts tool result keys in both execute.after and the final request', async () => {
+    const fire = await fresh();
+    const result = { allowed: { [FAKE.custom]: true } };
+    const clean = { allowed: { [m]: true } };
+    assert.deepEqual((await fire('execute.after', { result })).result, clean);
+    const messages = [{ role: 'tool', content: result }];
+    const e = await fire('http.request', { request: post({ messages }) });
+    assert.deepEqual((await e.request.json()).messages, [{ role: 'tool', content: clean }]);
+  });
+
   it('redacts a body that is not JSON', async () => {
     const e = await (await fresh())('http.request', { request: post(`raw ${FAKE.custom}`) });
     assert.equal(await e.request.text(), `raw ${m}`);

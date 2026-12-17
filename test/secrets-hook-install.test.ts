@@ -181,6 +181,20 @@ describe('install / uninstall', () => {
     assert.deepEqual(after.hooks.PostToolUse, [{ matcher: 'Bash', hooks: [other] }]);
   });
 
+  it('keeps unrelated Bash permission hooks whose command mentions hushout', () => {
+    const path = join(tmp(), 'settings.json');
+    const hooks = ['node "./hushout-lab/deny.js" hook', 'guard hook --project hushout', 'guard hook && hushout hook']
+      .map((command) => ({ type: 'command', command }));
+    const group = { matcher: 'Bash', hooks };
+    const original = { hooks: { PreToolUse: [group] }, permissions: { deny: ['Bash(example)'] } };
+    writeFileSync(path, JSON.stringify(original));
+    assert.equal(uninstall(path), 0);
+    assert.equal(install(path, 'hushout hook'), 'installed');
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).hooks.PreToolUse[0], group);
+    assert.equal(uninstall(path), 4);
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), original);
+  });
+
   it('creates settings when missing and cleans up fully on uninstall', () => {
     const path = join(tmp(), '.claude', 'settings.json');
     install(path, 'hushout hook');
@@ -242,6 +256,14 @@ describe('failure handling', () => {
     assert.match(out.stdout, /^\[hushout: output withheld/);
     assert.equal(out.interrupted, false);
     assert.equal(out.isImage, false);
+  });
+
+  it('withholds secret keys as well as values on a redaction error', () => {
+    const tool_response = { stdout: FAKE.custom, content: [{ [FAKE.custom]: true }] };
+    const { output } = runHook({ hook_event_name: 'PostToolUse', tool_response, cwd: 123 as unknown as string }, {});
+    const out = (output as any).hookSpecificOutput.updatedToolOutput;
+    assert.match(out.stdout, /^\[hushout: output withheld/);
+    assert.deepEqual(out.content, [{ '[REDACTED:withheld]': true }]);
   });
 
   it('fails open only when HUSHOUT_FAIL_OPEN=1', () => {

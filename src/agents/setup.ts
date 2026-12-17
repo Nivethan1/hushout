@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Check } from '../doctor.js';
 import { install, isHushoutCommand, uninstall } from '../install.js';
+import { promptScanMode } from '../prompt.js';
+import { isRecord } from './identify.js';
 import type { AgentInfo, HookSetup, SetupContext } from './adapter.js';
 import { createPlugin, type PluginContext } from './opencode.js';
 
@@ -89,9 +91,19 @@ interface CopilotConfig {
   [k: string]: unknown;
 }
 
+/** Node's JSON errors quote the input, which may contain a credential. */
+function readHooks(file: string): unknown {
+  const text = readFileSync(file, 'utf8');
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${file} is not valid JSON; not modifying it.`);
+  }
+}
+
 /** A Copilot hooks file with hushout's entries removed. */
 function withoutOurs(file: string): CopilotConfig {
-  const config = JSON.parse(readFileSync(file, 'utf8')) as CopilotConfig;
+  const config = readHooks(file) as CopilotConfig;
   const kept = Object.entries(config.hooks).map(([event, list]) => [event, list.filter((h) => !isHushoutCommand(h?.command))] as const);
   return { ...config, hooks: Object.fromEntries(kept.filter(([, list]) => list.length > 0)) };
 }
@@ -112,9 +124,9 @@ export function uninstallAgent(adapter: AgentInfo, file: string): number {
 }
 
 /** hushout's commands per event in a hooks file, whatever nesting the agent uses. */
-function registered(file: string): Map<string, string[]> {
+function registered(file: string, expected?: HookSetup, invalid?: string[]): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  const hooks = JSON.parse(readFileSync(file, 'utf8'))?.hooks ?? {};
+  const hooks = (readHooks(file) as Partial<CopilotConfig> | null)?.hooks ?? {};
   const commands = (v: unknown): string[] =>
     Array.isArray(v)
       ? v.flatMap(commands)
@@ -123,7 +135,18 @@ function registered(file: string): Map<string, string[]> {
         : [];
   for (const [event, groups] of Object.entries(hooks)) {
     const found = commands(groups);
-    if (found.length) out.set(event, found);
+    if (!found.length) continue;
+    out.set(event, found);
+    if (expected?.format === 'claude' && invalid) {
+      // Compare against the exact registration we write. A command under a different
+      // matcher can pass a standalone self-test while never seeing the intended tool.
+      const spec = Object.hasOwn(expected.events, event) ? expected.events[event] : undefined;
+      const valid = spec && Array.isArray(groups) && groups.some((group) =>
+        isRecord(group) && group['matcher'] === spec.matcher && Array.isArray(group['hooks']) &&
+        group['hooks'].some((h: unknown) => isRecord(h) && h['type'] === 'command' &&
+          h['timeout'] === spec.timeout && isHushoutCommand(h['command'])));
+      if (!valid || found.length !== 1) invalid.push(spec ? event : 'unexpected event');
+    }
   }
   return out;
 }
@@ -144,7 +167,7 @@ async function selfTest(adapter: AgentInfo, cli: string, cwd: string): Promise<C
   const fake = 'gh' + 'p_' + 'D0ct0rSelfTest'.repeat(3).slice(0, 36);
   const text = `before\ntoken=${fake}\nafter`;
   const t = performance.now();
-  const answer = adapter.setup.format === 'opencode' ? await pluginSelfTest(text, cwd) : hookSelfTest(adapter.setup, adapter.agent, cli, text, cwd);
+  const answer = adapter.setup.format === 'opencode' ? await pluginSelfTest(text, cwd) : hookSelfTest(adapter.setup, adapter.agent, cli, adapter.setup.sample(text, cwd));
   const ms = Math.round(performance.now() - t);
   const ok = !answer.includes(fake) && /before[\s\S]*\[REDACTED:github-token\][\s\S]*after/.test(answer);
   return ok
@@ -152,17 +175,55 @@ async function selfTest(adapter: AgentInfo, cli: string, cwd: string): Promise<C
     : { level: 'fail', message: `self-test: the hook did not redact a fake GitHub token in ${adapter.label}'s format` };
 }
 
-function hookSelfTest(setup: HookSetup, agent: string, cli: string, text: string, cwd: string): string {
+function hookSelfTest(setup: HookSetup, agent: string, cli: string, payload: Record<string, unknown>): string {
   // The same command the agent runs, through the same kind of shell.
   const command = agentHookCommand(agent, cli, setup.format === 'copilot' ? 'postToolUse' : undefined);
   const [shell, args] =
     process.platform === 'win32' ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command]] : ['/bin/sh', ['-c', command]];
   const r = spawnSync(shell as string, args as string[], {
-    input: JSON.stringify(setup.sample(text, cwd)),
+    input: JSON.stringify(payload),
     encoding: 'utf8',
     timeout: 20_000,
   });
   return r.status === 0 ? r.stdout : '';
+}
+
+/** Exercise the generated command only. Never execute a command read from project configuration. */
+function codexChecks(setup: HookSetup, cli: string, ctx: SetupContext): Check[] {
+  const checks: Check[] = [];
+  const base = { session_id: 'doctor', turn_id: 'doctor', transcript_path: null, cwd: ctx.cwd };
+  const run = (event: Record<string, unknown>): unknown => {
+    const raw = hookSelfTest(setup, 'codex', cli, { ...base, ...event });
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+  };
+  const mode = promptScanMode(ctx.env);
+  if (mode === 'block') {
+    const prompt = 'gh' + 'p_' + 'D0ct0r'.repeat(6);
+    const result = run({ hook_event_name: 'UserPromptSubmit', prompt });
+    const ok = isRecord(result) && result['decision'] === 'block' && !JSON.stringify(result).includes(prompt);
+    checks.push(ok
+      ? { level: 'ok', message: 'self-test: blocked a synthetic Codex prompt' }
+      : { level: 'fail', message: 'self-test: expected the Codex prompt hook to block a token' });
+  } else {
+    checks.push({ level: 'warn', message: 'HUSHOUT_PROMPT_SCAN=' + mode + ' in this environment. Prompts are not blocked.' });
+  }
+  const patch = run({
+    hook_event_name: 'PreToolUse', tool_name: 'apply_patch',
+    tool_input: { command: '*** Begin Patch\n*** Add File: demo\n+TOKEN=[REDACTED:env:TOKEN]\n*** End Patch' },
+  });
+  const decision = isRecord(patch) && patch['hookSpecificOutput'];
+  const denied = isRecord(decision) && decision['hookEventName'] === 'PreToolUse' && decision['permissionDecision'] === 'deny';
+  checks.push(denied
+    ? { level: 'ok', message: 'self-test: denied a synthetic marker write' }
+    : { level: 'fail', message: 'self-test: expected the Codex patch hook to deny a marker write' });
+  if (ctx.env['HUSHOUT_FAIL_OPEN'] === '1') {
+    checks.push({ level: 'warn', message: 'HUSHOUT_FAIL_OPEN=1 in this environment. Redaction errors can expose output.' });
+  }
+  return checks;
 }
 
 export async function runAgentDoctor(adapter: AgentInfo, ctx: SetupContext, cli: string): Promise<Check[]> {
@@ -179,9 +240,10 @@ export async function runAgentDoctor(adapter: AgentInfo, ctx: SetupContext, cli:
       );
       continue;
     }
+    const invalid: string[] = [];
     let found: Map<string, string[]>;
     try {
-      found = registered(file);
+      found = registered(file, adapter.setup, invalid);
     } catch {
       checks.push({ level: 'fail', message: `${file}: not valid JSON` });
       continue;
@@ -189,13 +251,16 @@ export async function runAgentDoctor(adapter: AgentInfo, ctx: SetupContext, cli:
     if (found.size === 0) continue;
     installed = true;
     const missing = Object.keys(adapter.setup.events).filter((e) => !found.has(e));
-    checks.push(
-      missing.length
-        ? { level: 'fail', message: `${file}: missing ${missing.join(', ')}; run \`hushout install --agent ${adapter.agent}\` again` }
-        : { level: 'ok', message: `${file}: hooks installed (${[...found.keys()].join(', ')})` },
-    );
+
     // Compared, never run: a project's hooks file comes from the repository.
     const stale = [...found].some(([event, commands]) => commands.some((c) => c !== commandFor(adapter, cli, event)));
+    if (missing.length || invalid.length) {
+      const issues = [missing.length && 'missing ' + missing.join(', '), invalid.length && 'unexpected registration for ' + invalid.join(', ')];
+      checks.push({ level: 'fail', message: file + ': ' + issues.filter(Boolean).join('; ') +
+        '. Check matchers, hook type, duplicates and timeouts. Run hushout install --agent ' + adapter.agent + ' again' });
+    } else if (!stale) {
+      checks.push({ level: 'ok', message: file + ': hooks installed (' + Object.keys(adapter.setup.events).join(', ') + ')' });
+    }
     if (stale) {
       checks.push({
         level: 'fail',
@@ -206,6 +271,7 @@ export async function runAgentDoctor(adapter: AgentInfo, ctx: SetupContext, cli:
   if (!installed) checks.push({ level: 'fail', message: `hushout is not installed in ${adapter.label}: run \`hushout install --agent ${adapter.agent}\`` });
   else checks.push({ level: 'warn', message: `hushout can't see whether it is active. ${adapter.setup.next}` });
   checks.push(await selfTest(adapter, cli, ctx.cwd));
+  if (adapter.agent === 'codex' && adapter.setup.format === 'claude') checks.push(...codexChecks(adapter.setup, cli, ctx));
   checks.push({ level: 'warn', message: `${adapter.label} support is experimental. Observed coverage:` });
   for (const c of adapter.capabilities) {
     checks.push({ level: c.covered === 'yes' ? 'ok' : 'warn', message: `${c.what}: ${c.covered}${c.note ? ` (${c.note})` : ''}` });
