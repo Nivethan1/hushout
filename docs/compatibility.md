@@ -31,6 +31,9 @@ simulated evidence on all three. Until then it is **Experimental**.
 | Gemini CLI, Antigravity CLI | Researching | None | None | None |
 | Cursor, Devin (formerly Windsurf), Kiro | Waiting for a way to replace tool output | None | None | None |
 
+The published 0.5.2 package was checked the same way on Windows, from npm in a clean folder: Claude Code 2.1.351 cases as in the CI
+run, Codex with `hushout redact` before the prompt, and `hushout doctor --agent codex` on newly installed hooks.
+
 The unit tests run on all three systems with Node 22, 24 and 26. The mock runs of Claude Code and Codex are automated: `scripts/live-agents.mjs`,
 [run by CI](https://github.com/Nivethan1/hushout/actions/workflows/live-agents.yml) with Node 24.
 
@@ -40,7 +43,7 @@ The unit tests run on all three systems with Node 22, 24 and 26. The mock runs o
 |---|---|---|
 | Successful command | Redacted | Redacted |
 | Failed command | **Not redacted**, hushout warns | Redacted |
-| Known value printed as hex (unreleased) | Redacted | Redacted |
+| Known value printed as hex (since 0.5.2) | Redacted | Redacted |
 | Command still running after about 10 s | Not tested here | **Not redacted** |
 | The same commands through `hushout exec` | Redacted | Redacted |
 | Secret typed into a prompt | Blocked | Blocked |
