@@ -401,10 +401,10 @@ describe('hushout exec', () => {
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, 'tool.exe'), '');
     const yes = () => true;
-    assert.ok(windowsCommand('tool', ['a'.repeat(7990)], { PATH: bin }, yes).verbatim);
+    assert.ok(windowsCommand('tool', ['a'.repeat(8000)], { PATH: bin }, yes).verbatim);
+    assert.ok(windowsCommand('tool', ['\\'.repeat(4000)], { PATH: bin }, yes).verbatim);
     for (const n of [8186, 8187, 16000]) assert.throws(() => windowsCommand('tool', ['a'.repeat(n)], { PATH: bin }, yes), /cut it short/);
-    assert.throws(() => windowsCommand('tool', ['\\'.repeat(4000)], { PATH: bin }, yes), /cut it short/);
-    for (const env of [{ MSYS: 'winsymlinks noglob' }, { CYGWIN: 'noglob' }, { msys: 'noglob' }]) {
+    for (const env of [{ MSYS: 'winsymlinks noglob' }, { CYGWIN: 'noglob' }, { msys: 'noglob' }, { MSYS: 'NOGLOB' }, { MSYS: 'Noglob' }]) {
       assert.throws(() => windowsCommand('tool', ['x'], { PATH: bin, ...env }, yes), /noglob/);
     }
     assert.ok(windowsCommand('tool', ['x'], { PATH: bin, MSYS: 'winsymlinks:nativestrict' }, yes).verbatim);

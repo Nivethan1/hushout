@@ -21,7 +21,7 @@ import { collectKnownSecrets } from './secrets.js';
 import { StreamRedactor } from './stream.js';
 const IDLE_MS = 1000;
 const MSYS_DLL = /^(?:msys-2\.0|cygwin1)\.dll$/i;
-/** Git Bash cuts longer arguments short without a word (MAXPATHLEN). */
+/** Git Bash keeps 8186 characters of an argument and drops the rest without a word. Cygwin's limit was not measured. */
 const MSYS_MAX_ARG = 8000;
 /** Names of the DLLs a Windows program imports, read from its import table. Empty if the file is not a program or can't be read. */
 export function importedDlls(file) {
@@ -111,10 +111,10 @@ export function windowsCommand(command, args, env, msys = isMsysProgram) {
         if (!msys(file))
             return { file, args: [...args], verbatim: false };
         // Refuse rather than run something other than what was written.
-        const runtime = Object.entries(env).find(([k, v]) => /^(?:MSYS|CYGWIN)$/i.test(k) && /(?:^|\s)noglob\b/.test(v ?? ''));
+        const runtime = Object.entries(env).find(([k, v]) => /^(?:MSYS|CYGWIN)$/i.test(k) && /(?:^|\s)noglob\b/i.test(v ?? ''));
         if (runtime)
             throw new Error(`${runtime[0]} contains noglob, which changes how ${basename(file)} reads its arguments. Remove it, or run the command without hushout exec.`);
-        if (args.some((a) => msysQuote(a).length > MSYS_MAX_ARG)) {
+        if (args.some((a) => a.length > MSYS_MAX_ARG)) {
             throw new Error(`an argument is longer than ${MSYS_MAX_ARG} characters, and ${basename(file)} would cut it short. Put it in a file instead.`);
         }
         return { file, args: [args.map(msysQuote).join(' ')], verbatim: true, argv0: msysQuote(file) };
