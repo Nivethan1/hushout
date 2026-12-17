@@ -14,6 +14,9 @@ Found in a second, independent session with GPT-6.3 Astra (in OpenAI Codex), rep
   secrets used as field names. Results nested too deeply to check are withheld.
 - **Codex:** removing a marker in one place no longer lets a patch add one elsewhere.
 - Error messages about an invalid settings file no longer quote the file, which could contain a secret.
+- **Windows: `hushout exec` changed commands for Git Bash programs** (0.4.0 to 0.5.1). Git Bash, MSYS2 and Cygwin programs read their
+  command line by other rules than Node quotes for, so pairs of backslashes were halved: `hushout exec -- bash -c '…'` could run an escaped
+  `\$(…)` as a command, or use `\server` paths as `\server` with one backslash. Arguments now reach them exactly as written.
 
 ### Changed
 - `hushout doctor --agent codex` checks matcher, hook type, timeout and duplicates of the registered hooks, tests prompt blocking and the

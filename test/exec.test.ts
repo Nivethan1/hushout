@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PassThrough } from 'node:stream';
-import { pump, windowsCommand } from '../src/exec.js';
+import { isMsysProgram, msysQuote, pump, windowsCommand } from '../src/exec.js';
 import { createRedactor } from '../src/redact.js';
 import { StreamRedactor } from '../src/stream.js';
 import { FAKE } from './fixtures.js';
@@ -377,6 +377,40 @@ describe('hushout exec', () => {
     });
     for (const bad of ['a&b', '%PATH%', 'x"y', 'a|b', '^', 'a\nb']) assert.throws(() => windowsCommand('tool', [bad], { PATH: bin }), /cmd\.exe/);
     assert.throws(() => windowsCommand('planted', [], { PATH: `.${process.platform === 'win32' ? ';' : ':'}${bin}` }), /not found/);
+  });
+
+  // Git Bash halved backslashes in what hushout passed on: an escaped \$(...) then ran (found by review, 2026-12-17). All synthetic.
+  const tricky = ['\\\\server\\share', 'a\\\\\\\\b', 'x\\$(echo RAN)', 'q"uo"te', 'end\\', 'end\\\\', 'tr\\"ick', 'sp ace\\', '', "it's",
+    '%PATH%', '*.txt', '{a,b}', '~', 'C:\\Users\\x y', '\\"', '@C:\\Windows\\win.ini', 'tab\there', 'line\nbreak', 'ünï ☃'];
+
+  it('quotes arguments for MSYS and Cygwin programs by their rules, and leaves other programs alone', () => {
+    const bin = join(dir, 'msys');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'tool.exe'), '');
+    const r = windowsCommand('tool', ['a\\\\b', 'q"x', ''], { PATH: bin }, () => true);
+    assert.deepEqual(r, { file: join(bin, 'tool.exe'), args: ['"a\\\\\\\\b" "q\\"x" ""'], verbatim: true, argv0: msysQuote(join(bin, 'tool.exe')) });
+    assert.deepEqual(windowsCommand('tool', ['a\\\\b'], { PATH: bin }, () => false), { file: join(bin, 'tool.exe'), args: ['a\\\\b'], verbatim: false });
+    assert.equal(isMsysProgram(join(bin, 'tool.exe')), false);
+  });
+
+  const gitBash = ['C:\\Program Files\\Git\\usr\\bin\\bash.exe', 'C:\\Program Files\\Git\\bin\\bash.exe'].filter((p) => process.platform === 'win32' && existsSync(p));
+  it('passes every argument to Git Bash exactly, as without hushout', { skip: gitBash.length === 0 && 'needs Git for Windows' }, () => {
+    const show = 'for a; do printf "[%s]\\n" "$a"; done';
+    const expected = tricky.map((a) => `[${a}]`).join('\n') + '\n';
+    for (const bash of gitBash) {
+      assert.ok(isMsysProgram(bash), bash);
+      const r = run(['--', bash, '-c', show, 'x', ...tricky]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout, expected, bash);
+      const subst = run(['--', bash, '-c', 'printf "%s" "x\\\\\\$(echo RAN)"']);
+      assert.equal(subst.stdout, 'x\\$(echo RAN)', 'an escaped substitution must not run');
+    }
+  });
+
+  it('passes arguments to ordinary Windows programs exactly', { skip: process.platform !== 'win32' }, () => {
+    assert.equal(isMsysProgram(process.execPath), false);
+    const r = run(['--', process.execPath, '-e', 'process.stdout.write(JSON.stringify(process.argv.slice(1)))', ...tricky.filter((a) => !a.includes('\n'))]);
+    assert.deepEqual(JSON.parse(r.stdout), tricky.filter((a) => !a.includes('\n')));
   });
 
   it('runs a real .cmd tool on Windows', { skip: process.platform !== 'win32' }, () => {

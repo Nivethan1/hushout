@@ -12,9 +12,9 @@
  * If redaction fails, the rest of that stream is withheld. If a secrets file exists but can't be read, hushout says so and goes on.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { lstatSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { constants } from 'node:os';
-import { delimiter, extname, isAbsolute, join, resolve, win32 } from 'node:path';
+import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { Readable, Writable } from 'node:stream';
 import { createRedactor, summarize, type Hits } from './redact.js';
@@ -23,11 +23,33 @@ import { StreamRedactor } from './stream.js';
 
 const IDLE_MS = 1000;
 
+const MSYS_DLL = [Buffer.from('msys-2.0.dll'), Buffer.from('cygwin1.dll')];
+
+/**
+ * Programs of Git Bash, MSYS2 and Cygwin read their command line by their own rules, not the ones Node quotes for: they halve pairs of
+ * backslashes, drop single quotes and expand wildcards in unquoted words. `bash -c "\\$(x)"` would then run `$(x)`, a different command
+ * from the one the agent's permission rules approved. They link the MSYS or Cygwin runtime; Git's bin\bash.exe and bin\sh.exe pass their
+ * command line on to one.
+ */
+export function isMsysProgram(file: string): boolean {
+  if (/^(?:bash|sh)\.exe$/i.test(basename(file)) && existsSync(join(dirname(file), '..', 'usr', 'bin', 'msys-2.0.dll'))) return true;
+  try {
+    if (lstatSync(file).size > 64 * 1024 * 1024) return false;
+    const bytes = readFileSync(file);
+    return MSYS_DLL.some((name) => bytes.includes(name));
+  } catch {
+    return false;
+  }
+}
+
+/** One argument as MSYS and Cygwin read it back exactly: in double quotes, with backslashes and quotes escaped. */
+export const msysQuote = (arg: string) => '"' + arg.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+
 /**
  * Windows only starts .exe files directly; npm, npx and most tools are .cmd files, which need cmd.exe. Looks only in PATH, never in the
  * current folder, so a file in a repository can't stand in for a tool.
  */
-export function windowsCommand(command: string, args: readonly string[], env: NodeJS.ProcessEnv): { file: string; args: string[]; verbatim: boolean } {
+export function windowsCommand(command: string, args: readonly string[], env: NodeJS.ProcessEnv, msys = isMsysProgram): { file: string; args: string[]; verbatim: boolean; argv0?: string } {
   const isFile = (p: string) => {
     try {
       return !lstatSync(p).isDirectory(); // lstat: Store apps (winget, python) are links that stat can't follow
@@ -41,7 +63,10 @@ export function windowsCommand(command: string, args: readonly string[], env: No
   const bases = /[\\/]/.test(command) ? [resolve(command)] : path.split(delimiter).filter(isAbsolute).map((dir) => join(dir, command));
   const file = bases.flatMap(withExt).find(isFile);
   if (!file) throw new Error(`command not found: ${command}`);
-  if (!/\.(cmd|bat)$/i.test(file)) return { file, args: [...args], verbatim: false };
+  if (!/\.(cmd|bat)$/i.test(file)) {
+    if (!msys(file)) return { file, args: [...args], verbatim: false };
+    return { file, args: [args.map(msysQuote).join(' ')], verbatim: true, argv0: msysQuote(file) };
+  }
   // cmd.exe expands and splits these even inside quotes, so there is no safe way to pass them on.
   const unsafe = [file, ...args].find((a) => /["%!^&|<>\r\n]/.test(a));
   if (unsafe !== undefined) {
@@ -97,7 +122,7 @@ export async function execRedacted(command: string, args: readonly string[], env
       void process.stderr.write(`hushout: warning: can't read ${path}, so its values are only redacted if their format is known.\n`);
     known = collectKnownSecrets({ cwd: process.cwd(), env, onUnreadable });
     const run = process.platform === 'win32' ? windowsCommand(command, args, env) : { file: command, args: [...args], verbatim: false };
-    child = spawn(run.file, run.args, { stdio: ['inherit', 'pipe', 'pipe'], env, windowsVerbatimArguments: run.verbatim });
+    child = spawn(run.file, run.args, { stdio: ['inherit', 'pipe', 'pipe'], env, windowsVerbatimArguments: run.verbatim, ...(run.argv0 && { argv0: run.argv0 }) });
     // Ctrl-C in a terminal reaches the command directly; anything sent only to hushout is passed on.
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
       process.on(signal, () => {
