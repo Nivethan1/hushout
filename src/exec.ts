@@ -12,7 +12,7 @@
  * If redaction fails, the rest of that stream is withheld. If a secrets file exists but can't be read, hushout says so and goes on.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readSync } from 'node:fs';
 import { constants } from 'node:os';
 import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -23,7 +23,52 @@ import { StreamRedactor } from './stream.js';
 
 const IDLE_MS = 1000;
 
-const MSYS_DLL = [Buffer.from('msys-2.0.dll'), Buffer.from('cygwin1.dll')];
+const MSYS_DLL = /^(?:msys-2\.0|cygwin1)\.dll$/i;
+/** Git Bash cuts longer arguments short without a word (MAXPATHLEN). */
+const MSYS_MAX_ARG = 8000;
+
+/** Names of the DLLs a Windows program imports, read from its import table. Empty if the file is not a program or can't be read. */
+export function importedDlls(file: string): string[] {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, 'r');
+    const read = (pos: number, len: number) => {
+      const b = Buffer.alloc(len);
+      return b.subarray(0, readSync(fd!, b, 0, len, pos));
+    };
+    const dos = read(0, 64);
+    if (dos.length < 64 || dos.toString('latin1', 0, 2) !== 'MZ') return [];
+    const pe = dos.readUInt32LE(0x3c);
+    const head = read(pe, 24 + 240);
+    if (head.length < 24 + 112 || head.toString('latin1', 0, 4) !== 'PE\0\0') return [];
+    const sections = head.readUInt16LE(6);
+    const optional = head.readUInt16LE(20);
+    const magic = head.readUInt16LE(24);
+    const dir = 24 + (magic === 0x20b ? 112 : 96) + 8; // data directory 1: imports
+    if (dir + 4 > head.length || sections > 96) return [];
+    const importRva = head.readUInt32LE(dir);
+    const table = read(pe + 24 + optional, sections * 40);
+    const offset = (rva: number) => {
+      for (let i = 0; i + 40 <= table.length; i += 40) {
+        const [size, va, raw] = [Math.max(table.readUInt32LE(i + 8), table.readUInt32LE(i + 16)), table.readUInt32LE(i + 12), table.readUInt32LE(i + 20)];
+        if (rva >= va && rva < va + size) return raw + rva - va;
+      }
+      return -1;
+    };
+    const names: string[] = [];
+    for (let at = offset(importRva), n = 0; importRva && at >= 0 && n < 256; at += 20, n++) {
+      const entry = read(at, 20);
+      if (entry.length < 20 || entry.every((b) => b === 0)) break;
+      const name = offset(entry.readUInt32LE(12));
+      if (name >= 0) names.push(read(name, 256).toString('latin1').split('\0')[0]!);
+    }
+    return names;
+  } catch {
+    return [];
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 /**
  * Programs of Git Bash, MSYS2 and Cygwin read their command line by their own rules, not the ones Node quotes for: they halve pairs of
@@ -33,13 +78,7 @@ const MSYS_DLL = [Buffer.from('msys-2.0.dll'), Buffer.from('cygwin1.dll')];
  */
 export function isMsysProgram(file: string): boolean {
   if (/^(?:bash|sh)\.exe$/i.test(basename(file)) && existsSync(join(dirname(file), '..', 'usr', 'bin', 'msys-2.0.dll'))) return true;
-  try {
-    if (lstatSync(file).size > 64 * 1024 * 1024) return false;
-    const bytes = readFileSync(file);
-    return MSYS_DLL.some((name) => bytes.includes(name));
-  } catch {
-    return false;
-  }
+  return importedDlls(file).some((name) => MSYS_DLL.test(name));
 }
 
 /** One argument as MSYS and Cygwin read it back exactly: in double quotes, with backslashes and quotes escaped. */
@@ -65,6 +104,12 @@ export function windowsCommand(command: string, args: readonly string[], env: No
   if (!file) throw new Error(`command not found: ${command}`);
   if (!/\.(cmd|bat)$/i.test(file)) {
     if (!msys(file)) return { file, args: [...args], verbatim: false };
+    // Refuse rather than run something other than what was written.
+    const runtime = Object.entries(env).find(([k, v]) => /^(?:MSYS|CYGWIN)$/i.test(k) && /(?:^|\s)noglob\b/.test(v ?? ''));
+    if (runtime) throw new Error(`${runtime[0]} contains noglob, which changes how ${basename(file)} reads its arguments. Remove it, or run the command without hushout exec.`);
+    if (args.some((a) => msysQuote(a).length > MSYS_MAX_ARG)) {
+      throw new Error(`an argument is longer than ${MSYS_MAX_ARG} characters, and ${basename(file)} would cut it short. Put it in a file instead.`);
+    }
     return { file, args: [args.map(msysQuote).join(' ')], verbatim: true, argv0: msysQuote(file) };
   }
   // cmd.exe expands and splits these even inside quotes, so there is no safe way to pass them on.

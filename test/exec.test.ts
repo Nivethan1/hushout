@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PassThrough } from 'node:stream';
-import { isMsysProgram, msysQuote, pump, windowsCommand } from '../src/exec.js';
+import { importedDlls, isMsysProgram, msysQuote, pump, windowsCommand } from '../src/exec.js';
 import { createRedactor } from '../src/redact.js';
 import { StreamRedactor } from '../src/stream.js';
 import { FAKE } from './fixtures.js';
@@ -391,6 +391,23 @@ describe('hushout exec', () => {
     assert.deepEqual(r, { file: join(bin, 'tool.exe'), args: ['"a\\\\\\\\b" "q\\"x" ""'], verbatim: true, argv0: msysQuote(join(bin, 'tool.exe')) });
     assert.deepEqual(windowsCommand('tool', ['a\\\\b'], { PATH: bin }, () => false), { file: join(bin, 'tool.exe'), args: ['a\\\\b'], verbatim: false });
     assert.equal(isMsysProgram(join(bin, 'tool.exe')), false);
+    // A program that only mentions the runtime is not one of them (Git's cygcheck.exe, gdb.exe).
+    writeFileSync(join(bin, 'mentions.exe'), Buffer.concat([Buffer.from('MZ'), Buffer.alloc(200), Buffer.from('msys-2.0.dll cygwin1.dll')]));
+    assert.equal(isMsysProgram(join(bin, 'mentions.exe')), false);
+  });
+
+  it('refuses instead of passing on an argument Git Bash would cut short, or quoting it would read differently', () => {
+    const bin = join(dir, 'msys');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'tool.exe'), '');
+    const yes = () => true;
+    assert.ok(windowsCommand('tool', ['a'.repeat(7990)], { PATH: bin }, yes).verbatim);
+    for (const n of [8186, 8187, 16000]) assert.throws(() => windowsCommand('tool', ['a'.repeat(n)], { PATH: bin }, yes), /cut it short/);
+    assert.throws(() => windowsCommand('tool', ['\\'.repeat(4000)], { PATH: bin }, yes), /cut it short/);
+    for (const env of [{ MSYS: 'winsymlinks noglob' }, { CYGWIN: 'noglob' }, { msys: 'noglob' }]) {
+      assert.throws(() => windowsCommand('tool', ['x'], { PATH: bin, ...env }, yes), /noglob/);
+    }
+    assert.ok(windowsCommand('tool', ['x'], { PATH: bin, MSYS: 'winsymlinks:nativestrict' }, yes).verbatim);
   });
 
   const gitBash = ['C:\\Program Files\\Git\\usr\\bin\\bash.exe', 'C:\\Program Files\\Git\\bin\\bash.exe'].filter((p) => process.platform === 'win32' && existsSync(p));
@@ -399,6 +416,7 @@ describe('hushout exec', () => {
     const expected = tricky.map((a) => `[${a}]`).join('\n') + '\n';
     for (const bash of gitBash) {
       assert.ok(isMsysProgram(bash), bash);
+      assert.ok(isMsysProgram('C:\\Program Files\\Git\\usr\\bin\\printf.exe'));
       const r = run(['--', bash, '-c', show, 'x', ...tricky]);
       assert.equal(r.status, 0, r.stderr);
       assert.equal(r.stdout, expected, bash);
@@ -408,6 +426,7 @@ describe('hushout exec', () => {
   });
 
   it('passes arguments to ordinary Windows programs exactly', { skip: process.platform !== 'win32' }, () => {
+    assert.ok(importedDlls(process.execPath).some((d) => /^kernel32\.dll$/i.test(d)), 'reads the import table');
     assert.equal(isMsysProgram(process.execPath), false);
     const r = run(['--', process.execPath, '-e', 'process.stdout.write(JSON.stringify(process.argv.slice(1)))', ...tricky.filter((a) => !a.includes('\n'))]);
     assert.deepEqual(JSON.parse(r.stdout), tricky.filter((a) => !a.includes('\n')));
