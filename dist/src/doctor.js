@@ -11,8 +11,8 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { EVENTS, isHushoutCommand, MARKER, WRAP_ENV } from './install.js';
+import { join, resolve, win32 } from 'node:path';
+import { EVENTS, isHushoutCommand, isOurLauncher, MARKER, PREFIX_ENV, WRAP_ENV } from './install.js';
 import { promptScanMode } from './prompt.js';
 import { collectKnownSecrets } from './secrets.js';
 function readSettings(file) {
@@ -118,6 +118,22 @@ function selfTest(cli, cwd, node = process.execPath, label = 'self-test') {
     }
     return { level: 'fail', message: `${label}: the hook did not redact a fake GitHub token` };
 }
+/** Runs a failing command through the launcher, as Claude Code does, and checks that its output is redacted and its exit status kept. */
+function shellTest(launcher, cwd, env) {
+    const label = 'shell protection';
+    if (!existsSync(launcher))
+        return { level: 'fail', message: `${label}: ${launcher} is missing, so every Bash command fails; run \`hushout install --protect-shell\` again` };
+    const fake = ['gh', 'p_', 'D0ct0rSelfTest'.repeat(3).slice(0, 36)];
+    const { AI_AGENT: _agent, ...clean } = env;
+    const bash = process.platform === 'win32' ? [env['CLAUDE_CODE_GIT_BASH_PATH'], env['SHELL']].find((p) => p && win32.isAbsolute(p)) : 'sh';
+    if (!bash)
+        return { level: 'warn', message: `${label}: on, but not tested, because Git Bash was not found. Run \`hushout doctor\` in Git Bash to test it` };
+    const r = spawnSync(bash, [launcher, `printf '%s%s%s\\n' ${fake.join(' ')}; exit 7`], { cwd, env: clean, encoding: 'utf8', timeout: 20_000 });
+    const ok = r.status === 7 && r.stdout.includes('[REDACTED:github-token]') && !(r.stdout + r.stderr).includes(fake.join(''));
+    return ok
+        ? { level: 'ok', message: `${label} (experimental): the output of a failing command was redacted and its exit status kept` }
+        : { level: 'fail', message: `${label}: a failing test command was not handled correctly (status ${r.status ?? r.error?.message ?? r.signal}); run \`hushout install --protect-shell\` again` };
+}
 export function runDoctor(opts) {
     const home = opts.home ?? homedir();
     const checks = [];
@@ -199,6 +215,9 @@ export function runDoctor(opts) {
             `if redaction errors = ${setting('HUSHOUT_FAIL_OPEN') === '1' ? 'pass output through (HUSHOUT_FAIL_OPEN=1)' : 'withhold output (default)'}`,
     });
     checks.push(selfTest(opts.cli, opts.cwd));
+    const prefix = setting(PREFIX_ENV);
+    if (isOurLauncher(prefix))
+        checks.push(shellTest(prefix, opts.cwd, opts.env ?? process.env));
     // The plugin runs its own copy with `node` from PATH: test that copy the same way, not only this CLI.
     if (pluginEnabled) {
         const paths = pluginInstallPaths(home, opts.cwd);

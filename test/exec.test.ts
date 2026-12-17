@@ -94,6 +94,27 @@ describe('StreamRedactor', () => {
       'API_TOKEN=' + red + '\r[REDACTED:secret-assignment]' + reset + '\r');
   });
 
+  it('holds passwords across a flush until the URL host or closing quote arrives', () => {
+    for (const text of [DB_URL, 'password="' + URL_PASSWORD + '!"', "clientSecret = '" + URL_PASSWORD + "!'"]) {
+      for (let i = 0; i <= text.length; i++) {
+        const s = make();
+        const out = s.push(text.slice(0, i)) + s.idle() + s.flush() + s.push(text.slice(i)) + s.end();
+        assert.equal(out, whole(text), 'split at ' + i);
+      }
+    }
+  });
+
+  it('holds the first characters of a token across a flush', () => {
+    for (const text of ['API_TOKEN=' + VALUE, 'API_TOKEN=\x1b[32m' + VALUE, '"api_key": "' + VALUE]) {
+      for (let i = text.indexOf(VALUE) + 4; i < text.length; i++) {
+        const s = make();
+        assert.ok(!(s.push(text.slice(0, i)) + s.flush()).includes(VALUE.slice(0, 4)), 'split at ' + i);
+      }
+    }
+    const s = make();
+    assert.equal(s.push('3 tests failed') + s.flush(), '3 tests failed');
+  });
+
   it('never lets a secret through with random splits and pauses', () => {
     const secrets = [...KNOWN.map((k) => k.value), FAKE.github, VALUE, URL_PASSWORD, BODY];
     const count = (text: string, part: string) => text.split(part).length;

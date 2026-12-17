@@ -29,6 +29,8 @@ const KEY_END = /-----END (?:[A-Z0-9]+ )?PRIVATE KEY(?: BLOCK)?-----/g;
 const OPEN_NAME = /(?:(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY|_PAT)[A-Za-z0-9_]{0,100}(?:\\{0,3}["'])? ?(?:[:=] ?(?:\\{0,3}["'])?)?|(?:Basic|Bearer) ?|(?:api-?key|-token)["']? ?: ?["']?|"auth" ?:? ?"?) ?$/i;
 /** A secret without white space that may still be unfinished at the end of the text, however long it is already. */
 const OPEN_WORD = /(?:(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2}|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]*:[^\s@'"/]*@?|\bBearer[ \t]+[\w.~+/=-]*|(?:\bBasic\s+|"auth"\s*:\s*")[A-Za-z0-9+/]*)$/i;
+/** The value of a secret name, still too short to be recognised, or a quoted password that only lacks its closing quote. */
+const OPEN_VALUE = /(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY|_PAT)[A-Za-z0-9_]{0,100}(?:\\{0,3}["'])?\s{0,8}[:=]\s{0,8}(?:\\{0,3}["'])?[^"'\s\\]{1,256}$/i;
 /** Where a word that is being dropped ends at the latest: after it, another secret may begin. */
 const WORD_END = /[\s"'`,;|<>(){}[\]]|-----BEGIN /;
 /** How many of the last lines in a row don't look like part of a key, given the count before them. */
@@ -63,11 +65,13 @@ export class StreamRedactor {
     notKey = 0;
     /** Known values that contain white space, where a line or word end is not the end of the value. */
     spaced;
+    forms;
     tail;
     hits = new Map();
     constructor(redactor, known) {
         this.redactor = redactor;
         const forms = knownForms(known).map((k) => k.value);
+        this.forms = forms;
         this.spaced = forms.filter((v) => /\s/.test(v));
         this.tail = Math.min(Math.max(MIN_TAIL, forms[0]?.length ?? 0), MAX_PENDING / 2);
     }
@@ -88,6 +92,25 @@ export class StreamRedactor {
             return '';
         const end = afterLastSpace(this.pending);
         return end > 0 && !this.isOpen(this.pending.slice(0, end)) ? this.release(end) : '';
+    }
+    /**
+     * The command has ended but its output is still open, because it left a program running. Release the unfinished last word too
+     * ("3 tests failed", without a line end), unless it looks like the beginning of something secret. The raw text is kept, as in `idle`.
+     */
+    flush() {
+        const text = this.pending;
+        if (this.skipping || !text || text.length > MAX_PENDING / 4 || this.isOpen(text))
+            return '';
+        const visible = withoutColors(text);
+        if (/\x1b(?:\[[0-9;:]*)?$/.test(text) || OPEN_WORD.test(visible) || OPEN_VALUE.test(visible))
+            return '';
+        const start = (v) => {
+            for (let n = Math.min(v.length - 1, text.length); n >= 4; n--)
+                if (text.endsWith(v.slice(0, n)))
+                    return true;
+            return false;
+        };
+        return this.forms.some(start) ? '' : this.release(text.length);
     }
     end() {
         return this.skipping && !this.skip() ? '' : this.finish(this.pending.length);

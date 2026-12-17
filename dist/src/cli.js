@@ -10,6 +10,7 @@ import { execRedacted } from './exec.js';
 import { readStdin, runHookText } from './hook.js';
 import { claudeHookCommand, install, uninstall } from './install.js';
 import { createRedactor, summarize } from './redact.js';
+import { runShell } from './shell.js';
 import { scanTranscripts } from './scan.js';
 import { collectKnownSecrets } from './secrets.js';
 const HELP = `hushout: redact secrets from AI coding-agent tool output
@@ -19,6 +20,7 @@ Usage:
       Check that hushout is installed and working here. Prints names, never secret values.
   hushout install [--user|--project|--local] [--settings <file>]
       Add the hooks to Claude Code settings (default: --user, ~/.claude/settings.json).
+      --protect-shell (EXPERIMENTAL): also redact the output of failed, background and timed-out Bash commands, which hooks can't change.
   hushout uninstall [--user|--project|--local] [--settings <file>]
       Remove the hooks. Other settings are left untouched.
   hushout install|uninstall --agent <name> [--user|--project]
@@ -42,7 +44,7 @@ function arg(args, name) {
 }
 /** Options each command accepts: `true` takes a value, `false` is a flag. Commands not listed take no options. */
 const OPTIONS = {
-    install: { '--user': false, '--project': false, '--local': false, '--settings': true, '--command': true, '--agent': true },
+    install: { '--user': false, '--project': false, '--local': false, '--settings': true, '--command': true, '--agent': true, '--protect-shell': false },
     uninstall: { '--user': false, '--project': false, '--local': false, '--settings': true, '--agent': true },
     redact: { '--cwd': true },
     scan: {},
@@ -81,12 +83,15 @@ function checkArgs(cmd, args) {
     const scopes = ['--user', '--project', '--local', '--settings'].filter((s) => args.includes(s));
     if (scopes.length > 1)
         return `choose one of ${scopes.join(', ')}`;
+    if (args.includes('--protect-shell') && args.includes('--project')) {
+        return '--protect-shell writes paths of this computer, so it does not belong in shared project settings; use --user or --local';
+    }
     const agent = arg(args, '--agent');
     if (agent !== undefined) {
         const names = ['claude', ...AGENTS.map((a) => a.agent)];
         if (!names.includes(agent))
             return `--agent must be one of ${names.join(', ')}`;
-        const claudeOnly = ['--local', '--settings', '--command'].find((o) => args.includes(o));
+        const claudeOnly = ['--local', '--settings', '--command', '--protect-shell'].find((o) => args.includes(o));
         if (agent !== 'claude' && claudeOnly)
             return `${claudeOnly} works only with Claude Code`;
     }
@@ -127,6 +132,14 @@ async function main(argv) {
             return 2;
         }
         return execRedacted(command, rest);
+    }
+    if (cmd === 'shell') {
+        // Started by the launcher that `install --protect-shell` writes. The one argument is a whole command line.
+        if (args.length !== 1) {
+            console.error('hushout: "shell" is used by Claude Code and takes one command line. Nothing was run. To run a command yourself, use `hushout exec`.');
+            return 2;
+        }
+        return runShell(args[0]);
     }
     if (cmd !== undefined && cmd !== 'hook' && (args.includes('--help') || args.includes('-h'))) {
         console.log(HELP);
@@ -169,8 +182,12 @@ async function main(argv) {
                 return 0;
             }
             const path = settingsPath(args);
-            const result = install(path, arg(args, '--command') ?? claudeHookCommand(realpathSync(fileURLToPath(import.meta.url))));
+            const protectShell = args.includes('--protect-shell');
+            const shellFront = realpathSync(fileURLToPath(new URL('./shell-front.js', import.meta.url)));
+            const result = install(path, arg(args, '--command') ?? claudeHookCommand(realpathSync(fileURLToPath(import.meta.url))), { shellFront, protectShell });
             console.log(`hushout: ${result} hooks in ${path}`);
+            if (protectShell)
+                console.log('EXPERIMENTAL: Bash commands now start through hushout. Every command takes a little longer; `hushout uninstall` turns it off.');
             console.log('Restart Claude Code (or run /hooks) to load them, then run `hushout doctor` to check.');
             return 0;
         }

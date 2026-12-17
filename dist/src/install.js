@@ -4,13 +4,22 @@
  * and writes a one-time backup next to the file.
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { launcherScript, UNINSTALLED_LAUNCHER } from './shell.js';
 /**
  * Setting of the Bash wrapping that 0.3.0 to 0.4.1 offered (`--wrap-secret-commands`). Removed in 0.5.0: rewriting a command before Claude
  * Code checks it can stop the user's deny rules from matching. Nothing reads it now; install and uninstall clean it up, doctor reports it.
  */
 export const WRAP_ENV = 'HUSHOUT_WRAP_SECRET_COMMANDS';
+/** Claude Code's setting for a program that starts its shell commands; see shell.ts. */
+export const PREFIX_ENV = 'CLAUDE_CODE_SHELL_PREFIX';
+const slashes = (p) => p.replace(/\\/g, '/');
+export const isOurLauncher = (value) => typeof value === 'string' && /^hushout-shell-[0-9a-f]{12}\.sh$/.test(basename(slashes(value)));
+/** One launcher per settings file, so that uninstalling one scope leaves the others alone. Never inside a project, where a checkout could replace it. */
+const launcherPath = (settings, home) => slashes(resolve(home, '.claude', `hushout-shell-${createHash('sha256').update(resolve(settings)).digest('hex').slice(0, 12)}.sh`));
 export const MARKER = 'hushout';
 /**
  * Is this hook command one that `hushout install` wrote? It runs a hushout cli.js with the `hook` subcommand. The path
@@ -50,6 +59,8 @@ function shortPath(path) {
         return undefined;
     }
 }
+/** The command runs through a shell: no characters that could break out of double quotes. PowerShell accepts curly ones too. */
+const quotable = (path) => !/["\u201c-\u201e`$\\!\r\n]/.test(path);
 /**
  * Command written into Claude Code's settings.json: absolute paths, with forward slashes for any shell.
  *
@@ -58,10 +69,8 @@ function shortPath(path) {
  * written without quotes, in its short form if it contains a space. Never just `node`: the folder or PATH could supply another one.
  */
 export function claudeHookCommand(cli, node = process.execPath, platform = process.platform, short = shortPath) {
-    const slashes = (p) => p.replace(/\\/g, '/');
-    // The command runs through a shell. Refuse paths that could break out of double quotes. PowerShell accepts curly ones too.
     for (const p of [slashes(node), slashes(cli)]) {
-        if (/["\u201c-\u201e`$\\!\r\n]/.test(p))
+        if (!quotable(p))
             throw new Error(`install path contains shell metacharacters (${p}); pass --command explicitly`);
     }
     const plain = platform === 'win32' ? [node, short(node) ?? ''].map(slashes).find((p) => /^[\w:/.~-]+$/.test(p)) : undefined;
@@ -122,17 +131,33 @@ function strip(settings) {
     }
     if (settings.hooks && Object.keys(settings.hooks).length === 0)
         delete settings.hooks;
-    if (settings.env?.[WRAP_ENV] === '1') {
+    if (settings.env?.[WRAP_ENV] === '1')
         delete settings.env[WRAP_ENV];
-        if (Object.keys(settings.env).length === 0)
-            delete settings.env;
-    }
+    if (isOurLauncher(settings.env?.[PREFIX_ENV]))
+        delete settings.env[PREFIX_ENV];
+    if (settings.env && Object.keys(settings.env).length === 0)
+        delete settings.env;
     return removed;
 }
 export function install(path, command, opts = {}) {
     const settings = load(path);
+    const protect = opts.shellFront !== undefined && (opts.protectShell === true || isOurLauncher(settings.env?.[PREFIX_ENV]));
     const existed = strip(settings) > 0;
     const original = !existed;
+    if (protect) {
+        if (settings.env?.[PREFIX_ENV] !== undefined) {
+            throw new Error(`${path} already sets ${PREFIX_ENV}, and Claude Code accepts only one. Nothing was changed.`);
+        }
+        const launcher = launcherPath(path, opts.home ?? homedir());
+        const [node, front] = [slashes(process.execPath), slashes(opts.shellFront)];
+        for (const p of [node, front])
+            if (!quotable(p))
+                throw new Error(`install path contains shell metacharacters (${p}). Nothing was changed.`);
+        mkdirSync(dirname(launcher), { recursive: true });
+        writeFileSync(launcher, launcherScript(node, front), 'utf8');
+        chmodSync(launcher, 0o755);
+        settings.env = { ...settings.env, [PREFIX_ENV]: launcher };
+    }
     settings.hooks ??= {};
     for (const [event, { matcher, timeout }] of Object.entries(opts.events ?? EVENTS)) {
         // Generous timeout: agents discard a timed-out hook's output, which would let the original through.
@@ -145,8 +170,12 @@ export function uninstall(path) {
     if (!existsSync(path))
         return 0;
     const settings = load(path);
-    const removed = strip(settings);
+    const launcher = settings.env?.[PREFIX_ENV];
+    const protects = isOurLauncher(launcher);
+    const removed = strip(settings) + (protects ? 1 : 0);
     if (removed)
         save(path, settings);
+    if (protects && existsSync(launcher))
+        writeFileSync(launcher, UNINSTALLED_LAUNCHER, 'utf8');
     return removed;
 }

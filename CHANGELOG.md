@@ -25,6 +25,8 @@ Found in a second, independent session with GPT-6.3 Astra (in OpenAI Codex), rep
   blocked a harmless prompt. Values known from `.env` are still redacted whatever they look like.
 
 ### Added
+- **Experimental:** `hushout install --protect-shell` redacts the output of failed, background and timed-out Bash commands in Claude Code,
+  which hooks can't change. Permission rules still see the original command. Off by default; limits: [docs/protect-shell.md](docs/protect-shell.md).
 - `scripts/live-agents.mjs` and a CI workflow: real Claude Code and Codex on Windows, macOS and Linux against a local mock model.
 
 ## [0.5.1]: 2026-12-17
