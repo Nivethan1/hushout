@@ -1,0 +1,60 @@
+# Compatibility
+
+hushout protects credentials in AI coding agents in general. It must not depend on one AI provider: detection and redaction live in one
+shared engine, and each agent gets an adapter that only translates. Claude Code and OpenAI Codex have equal priority in development,
+testing and maintenance, and so do Windows, macOS and Linux.
+
+## What the words mean
+
+| Evidence | Meaning |
+|---|---|
+| **Live** | The real agent ran with a real model |
+| **Mock** | The real agent ran against a local mock model that records every request. It shows exactly what the model would have received |
+| **Simulated** | Only hook payloads were tested, without the agent |
+| **None** | Not tested |
+
+An agent is called **Supported** when successful and failed tool calls, prompts, file writes, install, upgrade and uninstall are each
+covered or documented as a gap, with mock or live evidence on Windows, macOS and Linux and at least one live session. Until then it is
+**Experimental**.
+
+## Matrix (2026-12-17)
+
+| Agent | Status | Windows | macOS | Linux |
+|---|---|---|---|---|
+| Claude Code 2.1.351 | **Supported** | Live, Mock | Mock | Mock |
+| OpenAI Codex 0.177.4, automatic hooks | Experimental | Mock | Simulated | Simulated |
+| OpenAI Codex 0.177.4, `hushout redact` before a prompt | Experimental | Mock | Mock | Mock |
+| OpenAI Codex 0.177.4, `hushout exec` around a command | Experimental | Mock | Mock | Mock |
+| GitHub Copilot CLI 1.0.127 | Experimental | Mock | Simulated | Simulated |
+| OpenCode 2.5.1 | Experimental | Mock | Simulated | Simulated |
+| Gemini CLI, Antigravity CLI | Researching | None | None | None |
+| Cursor, Devin (formerly Windsurf), Kiro | Waiting for a way to replace tool output | None | None | None |
+
+The unit tests run on all three systems with Node 22, 24 and 26. The mock runs of Claude Code and Codex are automated: `scripts/live-agents.mjs`,
+[run by CI](https://github.com/Nivethan1/hushout/actions/workflows/live-agents.yml) with Node 24.
+
+## What was observed
+
+| Situation | Claude Code | Codex with trusted hooks (Windows) |
+|---|---|---|
+| Successful command | Redacted | Redacted |
+| Failed command | **Not redacted**, hushout warns | Redacted |
+| Known value printed as hex (unreleased) | Redacted | Redacted |
+| Command still running after about 10 s | Not tested here | **Not redacted** |
+| The same commands through `hushout exec` | Redacted | Redacted |
+| Secret typed into a prompt | Blocked | Blocked |
+| Write that adds a `[REDACTED:…]` marker | Asks first | Denied |
+| Local session files | Redacted output; a blocked prompt may remain | **May keep the original output** |
+
+Codex runs hooks only after you trust them in `/hooks`. CI can't do that, and hushout doesn't work around it, so automatic Codex hooks on
+macOS and Linux need a person: [try it](try-other-agents.md). Per-agent details: [agent-adapters.md](agent-adapters.md).
+
+## Where this is going
+
+1. Codex: trusted hooks on macOS and Linux, MCP tools and interactive sessions, then a decision on **Supported**.
+2. Copilot CLI and OpenCode: the same mock runs on macOS and Linux.
+3. Gemini CLI: an adapter, as its `AfterTool` hook can replace a result.
+4. Cursor, Devin and others: an adapter as soon as an official interface can replace what the model sees. Until then, `hushout redact` and
+   `hushout exec` work in any terminal.
+
+hushout uses documented interfaces only and never works around an agent's own permissions.
