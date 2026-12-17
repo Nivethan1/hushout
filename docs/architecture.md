@@ -28,6 +28,8 @@ hushout is a small TypeScript program with no runtime dependencies. Each file ha
 
 ## Rules of the road for changes
 
+- **No dependence on one AI provider.** Detection, redaction and failure handling belong in the shared engine. Anything specific to an agent
+  goes into its adapter, and a fix for one agent is checked against the others. Support levels and evidence: [compatibility.md](compatibility.md).
 - **Never print, log or store a secret value**, in output, errors or tests. Tests build fake tokens at runtime (`test/fixtures.ts`) so no
   token-shaped literal is committed.
 - **Keep regexes linear-time.** A hook that times out lets the original output through, so slow redaction is a security bug. Avoid `\b`

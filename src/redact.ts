@@ -67,13 +67,24 @@ export const MIN_BASE64_SOURCE = 8;
  */
 export function encodedForms(value: string): string[] {
   const forms = new Set<string>();
-  const url = encodeURIComponent(value);
+  // encodeURIComponent throws on lone UTF-16 surrogates. Still match the original and JSON form.
+  const wellFormed = value.replace(/[\uD800-\uDFFF]/gu, '\uFFFD');
+  const url = encodeURIComponent(wellFormed);
   forms.add(url);
   forms.add(url.replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase()));
+  forms.add(new URLSearchParams({ v: wellFormed }).toString().slice(2));
+  for (const spelling of [...forms]) {
+    forms.add(spelling.replace(/%[A-F0-9]{2}/g, (escape) => escape.toLowerCase()));
+  }
   // As it appears inside a JSON string (`docker inspect`, config files): quotes, backslashes and newlines escaped.
   forms.add(JSON.stringify(value).slice(1, -1));
   if (value.length >= MIN_BASE64_SOURCE) {
     const bytes = Buffer.from(value, 'utf8');
+    // Common shell pipelines include the line ending in the encoded bytes.
+    for (const ending of ['\n', '\r\n']) forms.add(Buffer.from(value + ending).toString('base64'));
+    const hex = bytes.toString('hex');
+    forms.add(hex);
+    forms.add(hex.toUpperCase());
     forms.add(bytes.toString('base64'));
     forms.add(bytes.toString('base64').replace(/=+$/, ''));
     forms.add(bytes.toString('base64url'));
@@ -89,13 +100,43 @@ export function knownForms(known: readonly KnownSecret[]): KnownSecret[] {
     .sort((a, b) => b.value.length - a.value.length);
 }
 
+const PREFIX = 8;
+const hash = (t: string, i: number) =>
+  (Math.imul(t.charCodeAt(i) ^ Math.imul(t.charCodeAt(i + 1), 0x9e35), 0x85eb) ^ Math.imul(t.charCodeAt(i + 2) ^ Math.imul(t.charCodeAt(i + 3), 0xc2b3), 0x27d5)) & 0x3ffff;
+
+/**
+ * Finds the few values worth searching for in a text. One pass looks up the first 8 characters at every position, so the cost hardly
+ * depends on how many secrets are known. Without it, hundreds of values in several encodings could take longer than a hook may run,
+ * and agents let the original output through then.
+ */
+function prefixIndex(variants: readonly KnownSecret[]): (text: string) => readonly KnownSecret[] {
+  if (variants.length < 16) return () => variants;
+  const maybe = new Uint8Array(0x40000);
+  const prefixes = new Set<string>();
+  for (const { value } of variants) {
+    if (value.length < PREFIX) return () => variants;
+    prefixes.add(value.slice(0, PREFIX));
+    maybe[hash(value, 0)] = 1;
+  }
+  return (text) => {
+    const found = new Set<string>();
+    for (let i = 0; i <= text.length - PREFIX; i++) {
+      if (!maybe[hash(text, i)]) continue;
+      const prefix = text.slice(i, i + PREFIX);
+      if (prefixes.has(prefix)) found.add(prefix);
+    }
+    return found.size ? variants.filter(({ value }) => found.has(value.slice(0, PREFIX))) : [];
+  };
+}
+
 export function createRedactor(known: readonly KnownSecret[], rules: readonly Rule[] = RULES): Redactor {
   const variants = knownForms(known);
+  const candidates = prefixIndex(variants);
   return {
     string(text, hits) {
       let out = text;
       // Exact known values and their encoded forms first, longest first.
-      for (const k of variants) {
+      for (const k of candidates(text)) {
         if (!out.includes(k.value)) continue;
         const parts = out.split(k.value);
         bump(hits, `env:${k.name}`, parts.length - 1);

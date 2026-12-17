@@ -34,7 +34,7 @@ it protects, what it doesn't, and why. It was written by the maintainer and has 
 | **Prompts** you type or paste, and files attached with `@` | Not a tool call; Claude Code lets a `UserPromptSubmit` hook block or add context, not rewrite | Since 0.4.0, prompts with a recognised secret value or an `@`-attached secret file are blocked before the model sees them. Unrecognised secrets pass. A blocked prompt can remain in Claude Code's local transcript |
 | **Effects of the tool itself** (a command that uploads a secret) | The hook runs after the tool | Permission rules, sandboxing |
 | Secrets not stored locally and with no known format | Nothing to match | Keep secrets in `.env*` or the environment so exact matching applies |
-| Transformed values (hex, split, partially printed) | Not matchable reliably without false positives | — |
+| Transformed values (split, partially printed, hex with spaces or line breaks) | Not matchable reliably without false positives | Continuous hex of a known value is recognised (unreleased) |
 
 ## Attacks considered
 

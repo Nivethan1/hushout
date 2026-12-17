@@ -88,8 +88,9 @@ function load(path: string): Settings {
     const parsed = JSON.parse(text);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
     return parsed as Settings;
-  } catch (e) {
-    throw new Error(`${path} is not valid JSON (${(e as Error).message}); not modifying it.`);
+  } catch {
+    // Node's JSON parser can include input fragments (and credentials) in its message.
+    throw new Error(`${path} is not valid JSON; not modifying it.`);
   }
 }
 

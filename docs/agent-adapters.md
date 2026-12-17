@@ -38,7 +38,7 @@ agent's own hooks file, never Claude Code's settings, and keep hooks the user ad
 and hushout, so neither PATH nor a file in a repository can replace them; reinstall after moving or upgrading Node. `doctor` runs the same
 command through the same kind of shell, compares the registered command with the expected one (it never runs a command it finds in a
 file), and prints the known gaps.
-Not yet verified live: a hook installed this way running inside Codex, because the user has to trust it first.
+A hook installed this way, and trusted by a person in `/hooks`, was verified inside Codex on Windows on 2026-12-17.
 
 ## `hushout exec`: redacting at the source
 
@@ -154,6 +154,9 @@ refusing to write markers. Known gaps:
 | `updatedToolOutput`, alone or together with `block` | **the original output** |
 | exit status 2 with stderr | stderr replaces the output |
 | exit status 1, or a timeout | **the original output** |
+
+Verified on 2026-12-17 with hushout's hooks trusted in an isolated Codex home and a local mock model: successful and failed commands, a known
+value printed as hex, a token typed into a prompt, and a patch that would add a marker.
 
 Known gaps:
 

@@ -6,6 +6,7 @@
  * adapter never sees a secret it has to handle itself. Claude Code keeps its own path in hook.ts.
  */
 import type { HookEvents } from '../install.js';
+import type { Hits, Redactor } from '../redact.js';
 import type { Agent } from './identify.js';
 
 /** Field hushout adds to payloads that don't name their event, from `--event`. */
@@ -73,6 +74,11 @@ export interface AgentAdapter extends AgentInfo {
   /** Does the agent itself add the content of `@file` mentions to the prompt (so no tool hook sees it)? */
   attachesMentions: boolean;
   parse(payload: Record<string, unknown>): AgentEvent;
+  /**
+   * For agents that only take text: redact `output` while turning it into text. Throwing withholds the whole result.
+   * Without it, the shared engine redacts the value and keeps its shape.
+   */
+  renderOutput?(output: unknown, r: Redactor, hits: Hits): string;
   /** Answer that makes the model see `output` instead of the original. `note` explains the markers to the model. */
   replaceOutput(output: unknown, note: string, payload: Record<string, unknown>): object;
   /** Tell the model that a failed call's error text contained secrets. Only for agents that report 'failure' events. */

@@ -63,4 +63,4 @@ Then delete the demo folder. To protect all your projects, install without `--sc
 ## 6. Tell us how it went
 
 A [test report](https://github.com/Nivethan1/hushout/issues/new?template=test-report.yml) takes 5 minutes and is genuinely useful,
-especially from **macOS and Linux**, where hushout hasn't been tested live yet. Never include real secret values.
+especially from **macOS and Linux**, where hushout hasn't been tested with a real model yet. Never include real secret values.
