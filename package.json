@@ -1,6 +1,6 @@
 {
   "name": "hushout",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Open-source credential protection for AI coding agents. Redacts recognised secrets from tool output before the model sees them. Claude Code supported; Codex, Copilot CLI and OpenCode experimental. Local-only, zero dependencies.",
   "license": "MIT",
   "author": "Nivethan Karalasingam",
