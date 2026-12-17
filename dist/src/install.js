@@ -80,8 +80,9 @@ function load(path) {
             throw new Error('not an object');
         return parsed;
     }
-    catch (e) {
-        throw new Error(`${path} is not valid JSON (${e.message}); not modifying it.`);
+    catch {
+        // Node's JSON parser can include input fragments (and credentials) in its message.
+        throw new Error(`${path} is not valid JSON; not modifying it.`);
     }
 }
 /**

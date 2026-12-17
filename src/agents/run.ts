@@ -79,16 +79,19 @@ export function runAgentHook(
 
     case 'output': {
       try {
-        const redacted = redactDeep(event.output, createRedactor(collectKnownSecrets({ cwd, env, home })), hits);
+        const r = createRedactor(collectKnownSecrets({ cwd, env, home }));
+        const redacted = adapter.renderOutput ? adapter.renderOutput(event.output, r, hits) : redactDeep(event.output, r, hits);
         if (hits.size === 0) return { hits };
         const note =
           `hushout redacted secret values from this ${event.tool} output (${summarize(hits)}). The call itself ran normally: do not ` +
           'run it again to see the values. The [REDACTED:...] markers are intentional. Refer to these values by variable name; do not ' +
           'try to print, decode or reconstruct them, and never write the markers back into a file.';
         return { hits, output: adapter.replaceOutput(redacted, note, payload) };
-      } catch (err) {
+      } catch {
         if (env['HUSHOUT_FAIL_OPEN'] === '1') return { hits };
-        const msg = `[hushout: output withheld because redaction failed: ${(err as Error).message}]`;
+        const msg = '[hushout: output withheld because redaction failed]';
+        // A second recursive walk can overflow on the same data, and text is all these agents take.
+        if (adapter.renderOutput) return { hits, output: adapter.replaceOutput(msg, msg, payload) };
         return { hits, output: adapter.replaceOutput(withholdDeep(event.output, msg), msg, payload) };
       }
     }

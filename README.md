@@ -100,7 +100,8 @@ If nothing matches, hushout prints nothing and Claude Code uses the original out
 1. **Exact values you actually have.** It reads the `.env*` files in the working directory and its parents (templates like
    `.env.example` are skipped), auth tokens in `~/.npmrc`, passwords in `~/.pypirc`, and secret-named environment variables. Those
    values are redacted wherever they appear, even custom tokens with no recognisable format. Their **JSON-escaped**, **URL-encoded**
-   and **base64/base64url** forms are covered too; base64 only for values of 8+ characters, so short strings can't match by chance.
+   **base64/base64url** and **hexadecimal** forms are covered too; the last two only for values of 8+ characters, so short strings
+   can't match by chance.
 2. **Known credential formats:**
    - private keys: PEM and PGP, including a key cut off before its END line (e.g. `head -5 id_rsa`);
    - API keys and tokens from Anthropic, OpenAI, GitHub, GitLab, AWS, Stripe, Slack, Google and npm, plus Supabase secret keys and JWTs;
@@ -154,7 +155,7 @@ model provider.
 
 | | |
 |---|---|
-| Automated tests | 466 tests on Windows, macOS and Linux, Node 22, 24 and 26 ([CI](https://github.com/Nivethan1/hushout/actions/workflows/ci.yml)) |
+| Automated tests | 510 tests on Windows, macOS and Linux, Node 22, 24 and 26 ([CI](https://github.com/Nivethan1/hushout/actions/workflows/ci.yml)) |
 | Live Claude Code sessions | Claude Code 2.1.337, 2.1.339 and 2.1.348, **Windows only** so far; macOS and Linux [test reports](docs/try-it.md) are welcome |
 | Performance | about 80–100 ms per hook call including Node start-up; linear in output size, including crafted worst-case input ([benchmarks](docs/benchmarks.md)) |
 | Releases | built and published by GitHub Actions with signed npm [provenance](https://docs.npmjs.com/generating-provenance-statements) |
@@ -207,7 +208,7 @@ credentials where an agent can read them.
 - **It doesn't stop the tool from running.** A command that sends a secret over the network has already done so.
 - **Telemetry still sees the original.** Per the Claude Code docs, `updatedToolOutput` "only changes what Claude sees". OpenTelemetry
   spans and analytics capture the original output.
-- **Transformed secrets** (hex, split across lines, partially printed, base64 of a value mixed with other text) are missed unless
+- **Transformed secrets** (split across lines, partially printed, base64 of a value mixed with other text) are missed unless
   they match a pattern.
 - **Prompts are checked, not cleaned.** A secret hushout doesn't recognise goes through. A blocked prompt may remain in Claude
   Code's local files, and pasted images aren't checked.

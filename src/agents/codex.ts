@@ -9,18 +9,59 @@
  * - A hook that crashes or times out lets the original output through.
  */
 import { join } from 'node:path';
-import { countMarkers } from '../markers.js';
+import type { Hits, Redactor } from '../redact.js';
+import { markers } from '../markers.js';
 import type { AgentAdapter, AgentEvent } from './adapter.js';
 import { isRecord } from './identify.js';
 
-/** Markers an apply_patch call would add: on added lines, minus those on removed lines. */
+/** Only an identical marker removed in the same change can offset an addition. */
 export function patchMarkers(patch: string): number {
-  let n = 0;
+  const removed = new Map<string, number>();
+  let added = 0;
   for (const line of patch.split('\n')) {
-    if (line.startsWith('+')) n += countMarkers(line);
-    else if (line.startsWith('-')) n -= countMarkers(line);
+    if (!line.startsWith('+') && !line.startsWith('-')) {
+      removed.clear(); // file, hunk or unchanged context
+      continue;
+    }
+    for (const marker of markers(line)) {
+      const available = removed.get(marker) ?? 0;
+      if (line.startsWith('-')) removed.set(marker, available + 1);
+      else if (available) removed.set(marker, available - 1);
+      else added++;
+    }
   }
-  return n;
+  return added;
+}
+
+// Only explicit credential names. Leave paging tokens, identifiers and code references alone.
+const CREDENTIAL_FIELD = /^(?:access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|client[_-]?secret|password|passwd|aws[_-]?secret[_-]?access[_-]?key)$/i;
+const OPAQUE_VALUE = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_+.~\/=-]{12,}$/;
+
+/**
+ * A Codex replacement is plain feedback text. Scan while rendering the JSON, including
+ * keys and image-labelled strings. Never rename fields or combine colliding map entries.
+ * The caller withholds the result on serialization failure (including excessive depth).
+ */
+export function redactCodexOutput(output: unknown, r: Redactor, hits: Hits): string {
+  if (typeof output === 'string') return r.string(output, hits);
+  const keyHits: Hits = new Map();
+  const depths = new WeakMap<object, number>();
+  const rendered = JSON.stringify(output, function (key, value: unknown) {
+    if (value && typeof value === 'object') {
+      const depth = (depths.get(this) ?? 0) + 1;
+      if (depth > 128) throw new Error('structured response too deep');
+      depths.set(value, depth);
+    }
+    if (key && !Array.isArray(this)) r.string(key, keyHits);
+    if (typeof value !== 'string') return value;
+    if (!CREDENTIAL_FIELD.test(key) || !OPAQUE_VALUE.test(value)) return r.string(value, hits);
+    hits.set('credential-field', (hits.get('credential-field') ?? 0) + 1);
+    return '[REDACTED:credential-field]';
+  });
+  if (!keyHits.size) return rendered;
+  for (const [id, n] of keyHits) hits.set(id, (hits.get(id) ?? 0) + n);
+  const markers = [...keyHits.keys()].map((id) => '[REDACTED:' + id + ']').join(' ');
+  return '[hushout: output withheld because a field name contains a credential] ' + markers;
 }
 
 function parse(p: Record<string, unknown>): AgentEvent {
@@ -69,11 +110,12 @@ export const codex: AgentAdapter = {
     { what: 'output of successful commands', covered: 'yes', note: 'Codex shows it to the model as a hook error without the exit status' },
     { what: 'output of failed commands', covered: 'yes' },
     { what: 'output of commands still running after about 10 s', covered: 'no', note: 'Codex runs no hook for partial output; start such commands with `hushout exec -- <command>`' },
-    { what: 'secrets typed into a prompt', covered: 'yes', note: 'the prompt is blocked' },
+    { what: 'local transcripts and history', covered: 'no', note: 'raw values may remain on disk' },
     { what: 'writing [REDACTED:...] markers into files', covered: 'partly', note: 'apply_patch only, not shell commands' },
     { what: 'if the hook crashes or times out', covered: 'no', note: 'Codex lets the original output through' },
   ],
   parse,
+  renderOutput: redactCodexOutput,
   replaceOutput: (output, note) => ({
     decision: 'block',
     reason:

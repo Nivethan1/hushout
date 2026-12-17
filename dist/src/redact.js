@@ -51,13 +51,25 @@ export const MIN_BASE64_SOURCE = 8;
  */
 export function encodedForms(value) {
     const forms = new Set();
-    const url = encodeURIComponent(value);
+    // encodeURIComponent throws on lone UTF-16 surrogates. Still match the original and JSON form.
+    const wellFormed = value.replace(/[\uD800-\uDFFF]/gu, '\uFFFD');
+    const url = encodeURIComponent(wellFormed);
     forms.add(url);
     forms.add(url.replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase()));
+    forms.add(new URLSearchParams({ v: wellFormed }).toString().slice(2));
+    for (const spelling of [...forms]) {
+        forms.add(spelling.replace(/%[A-F0-9]{2}/g, (escape) => escape.toLowerCase()));
+    }
     // As it appears inside a JSON string (`docker inspect`, config files): quotes, backslashes and newlines escaped.
     forms.add(JSON.stringify(value).slice(1, -1));
     if (value.length >= MIN_BASE64_SOURCE) {
         const bytes = Buffer.from(value, 'utf8');
+        // Common shell pipelines include the line ending in the encoded bytes.
+        for (const ending of ['\n', '\r\n'])
+            forms.add(Buffer.from(value + ending).toString('base64'));
+        const hex = bytes.toString('hex');
+        forms.add(hex);
+        forms.add(hex.toUpperCase());
         forms.add(bytes.toString('base64'));
         forms.add(bytes.toString('base64').replace(/=+$/, ''));
         forms.add(bytes.toString('base64url'));
@@ -73,11 +85,17 @@ export function knownForms(known) {
 }
 export function createRedactor(known, rules = RULES) {
     const variants = knownForms(known);
+    // A single negative check avoids rescanning a large, clean log once per encoding.
+    // Bound regex compilation and only use literal prefixes, never user regex syntax.
+    const prefixes = variants.length >= 16 && variants.length <= 2048
+        ? [...new Set(variants.map(({ value }) => value.slice(0, 8).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))]
+        : [];
+    const possible = prefixes.length ? new RegExp(prefixes.join('|')) : undefined;
     return {
         string(text, hits) {
             let out = text;
             // Exact known values and their encoded forms first, longest first.
-            for (const k of variants) {
+            for (const k of possible && !possible.test(text) ? [] : variants) {
                 if (!out.includes(k.value))
                     continue;
                 const parts = out.split(k.value);

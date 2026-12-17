@@ -34,7 +34,7 @@ accidental exposure and documents exactly what it can't cover. There's no date. 
 
 ## Later
 
-- Other transformations (hex, split values) if they can be done without false positives.
+- Other transformations (split or partly printed values) if they can be done without false positives.
 - `.env` discovery in monorepo subdirectories ([#10](https://github.com/Nivethan1/hushout/issues/10)).
 - Streaming `scan` for very large transcripts ([#20](https://github.com/Nivethan1/hushout/issues/20)).
 

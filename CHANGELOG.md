@@ -5,6 +5,24 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+Found in a second, independent session with GPT-6.3 Astra (in OpenAI Codex), reproduced on 0.5.1 before the fixes went in.
+- Known values are also recognised in **hexadecimal**, in form encoding, with lowercase percent escapes, and in base64 of the value
+  plus a line ending (`echo "$KEY" | base64`).
+- A broken Unicode character in one secret no longer switches off prompt scanning for all others.
+- **Codex (experimental):** opaque values under names such as `access_token` in structured tool results are redacted, results with a
+  secret as a field name are withheld, and so are results nested too deeply to check.
+- **Codex:** removing a marker in one place no longer lets a patch add one elsewhere.
+- Error messages about an invalid settings file no longer quote the file, which could contain a secret.
+
+### Changed
+- `hushout doctor --agent codex` checks matcher, hook type, timeout and duplicates of the registered hooks, tests prompt blocking and the
+  patch guard, and says so when prompt scanning is off.
+- Large outputs are scanned faster when many secrets are known.
+
+### Added
+- `scripts/live-agents.mjs` and a CI workflow: real Claude Code and Codex on Windows, macOS and Linux against a local mock model.
+
 ## [0.5.1]: 2026-12-17
 
 ### Added
