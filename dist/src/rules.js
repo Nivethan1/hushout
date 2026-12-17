@@ -19,6 +19,15 @@ export function isEncodedCredentialPair(b64) {
         return false;
     return /^[^\s:\p{Cc}]*:[^\p{Cc}]+$/u.test(text);
 }
+/**
+ * Code that names where a credential comes from, not the credential: `config.db1.password`, `src/auth2/keys.ts`.
+ * Kept narrow on purpose: plain words with at most two digits at the end, and either a usual configuration object that ends in a
+ * credential name, or a path to a source file. Values known from `.env` are redacted before this is asked.
+ */
+export function isCodeReference(s) {
+    return (/^(?:app|cfg|conf|config|configuration|credentials|ctx|env|options|opts|process|props|secrets|self|settings|this|vars|vault)(?:\.[A-Za-z_]{1,40}\d{0,2}){0,6}\.[A-Za-z_]{0,40}(?:secret|token|password|passwd|api_?key|private_?key|access_?key)$/i.test(s) ||
+        /^(?:\.{0,2}\/)?(?:[A-Za-z_-]{1,40}\d{0,2}\/){1,12}[A-Za-z_-]{1,40}\d{0,2}(?:\.(?:test|spec|d))?\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|rb|php|cs|swift|sh|json|ya?ml|toml|md)$/.test(s));
+}
 export const RULES = [
     {
         // PEM and PGP private keys. A key cut off before its END line (`head -5 id_rsa`, truncated output) is redacted
@@ -71,12 +80,13 @@ export const RULES = [
         // needs them to fetch the next page. Quotes may be escaped: JSON inside a JSON string prints \"token\":\"…\".
         id: 'secret-assignment',
         re: /(?<![A-Za-z0-9_])(?!(?:(?:next|prev|previous)_?)?(?:page|continuation)_?token(?![A-Za-z0-9_])|next_?token["']?\s*:)(?=[A-Za-z0-9_]*?(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY|_PAT(?![A-Za-z0-9_])))(?=(?<name>[A-Za-z0-9_]+))\k<name>(?:\\{0,3}["'])?\s*[:=]\s*(?:\\{0,3}["'])?(?<s>(?=[A-Za-z0-9_\-+/=.]{0,1023}\d)[A-Za-z0-9_\-+/=.]{12,1024})(?![A-Za-z0-9_\-+/=.@:(])/dgi,
+        accept: (s) => !isCodeReference(s),
     },
     {
         // A quoted password with symbols: "password": "Tr0ub4dor&3xyz!". The quotes say where it ends, so any character is fine.
         id: 'quoted-password',
         re: /(?<![A-Za-z0-9_])(?=(?<name>[A-Za-z0-9_]{0,64}))\k<name>(?<=PASSWORD|PASSWD|SECRET)["']?\s{0,8}[:=]\s{0,8}(?<q>["'])(?<s>(?=[^"'\s\\]{0,255}\d)(?=[^"'\s\\]{0,255}[A-Za-z])[^"'\s\\]{8,256})\k<q>/dgi,
         // Code that reads the value from somewhere else, e.g. "${env.PASSWORD_2}" or "{{ vault.secret1 }}".
-        accept: (s) => !/\$\{|\{\{|^\$|^%|^</.test(s),
+        accept: (s) => !/\$\{|\{\{|^\$|^%|^</.test(s) && !isCodeReference(s),
     },
 ];

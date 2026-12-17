@@ -9,7 +9,9 @@
  * - A hook that crashes or times out lets the original output through.
  */
 import { join } from 'node:path';
+import { mapFields } from '../redact.js';
 import { markers } from '../markers.js';
+import { isCodeReference } from '../rules.js';
 import { isRecord } from './identify.js';
 /** Only an identical marker removed in the same change can offset an addition. */
 export function patchMarkers(patch) {
@@ -37,36 +39,29 @@ const CREDENTIAL_FIELD = /^(?:access[_-]?token|refresh[_-]?token|id[_-]?token|ap
 const OPAQUE_VALUE = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_+.~\/=-]{12,}$/;
 /**
  * A Codex replacement is plain feedback text. Scan while rendering the JSON, including
- * keys and image-labelled strings. Never rename fields or combine colliding map entries.
+ * keys and image-labelled strings. Two keys that redact to the same marker stay separate entries.
  * The caller withholds the result on serialization failure (including excessive depth).
  */
 export function redactCodexOutput(output, r, hits) {
     if (typeof output === 'string')
         return r.string(output, hits);
-    const keyHits = new Map();
     const depths = new WeakMap();
-    const rendered = JSON.stringify(output, function (key, value) {
+    return JSON.stringify(output, function (key, value) {
         if (value && typeof value === 'object') {
             const depth = (depths.get(this) ?? 0) + 1;
             if (depth > 128)
                 throw new Error('structured response too deep');
-            depths.set(value, depth);
+            const safe = Array.isArray(value) ? value : mapFields(value, (k) => r.string(k, hits), (_, v) => v);
+            depths.set(safe, depth);
+            return safe;
         }
-        if (key && !Array.isArray(this))
-            r.string(key, keyHits);
         if (typeof value !== 'string')
             return value;
-        if (!CREDENTIAL_FIELD.test(key) || !OPAQUE_VALUE.test(value))
+        if (!CREDENTIAL_FIELD.test(key) || !OPAQUE_VALUE.test(value) || isCodeReference(value))
             return r.string(value, hits);
         hits.set('credential-field', (hits.get('credential-field') ?? 0) + 1);
         return '[REDACTED:credential-field]';
     });
-    if (!keyHits.size)
-        return rendered;
-    for (const [id, n] of keyHits)
-        hits.set(id, (hits.get(id) ?? 0) + n);
-    const markers = [...keyHits.keys()].map((id) => '[REDACTED:' + id + ']').join(' ');
-    return '[hushout: output withheld because a field name contains a credential] ' + markers;
 }
 function parse(p) {
     const tool = typeof p['tool_name'] === 'string' ? p['tool_name'] : 'tool';

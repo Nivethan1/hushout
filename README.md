@@ -156,7 +156,7 @@ model provider.
 
 | | |
 |---|---|
-| Automated tests | 510 tests on Windows, macOS and Linux, Node 22, 24 and 26 ([CI](https://github.com/Nivethan1/hushout/actions/workflows/ci.yml)) |
+| Automated tests | 517 tests on Windows, macOS and Linux, Node 22, 24 and 26 ([CI](https://github.com/Nivethan1/hushout/actions/workflows/ci.yml)) |
 | Real agents, mock model | Claude Code 2.1.351 and Codex 0.177.4 on Windows, macOS and Linux, with and without hushout ([what was covered](docs/compatibility.md)) |
 | Live Claude Code sessions | Claude Code 2.1.337, 2.1.339 and 2.1.348, **Windows only** so far; macOS and Linux [test reports](docs/try-it.md) are welcome |
 | Performance | about 80–100 ms per hook call including Node start-up; linear in output size, including crafted worst-case input ([benchmarks](docs/benchmarks.md)) |

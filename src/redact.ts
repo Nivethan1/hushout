@@ -100,19 +100,43 @@ export function knownForms(known: readonly KnownSecret[]): KnownSecret[] {
     .sort((a, b) => b.value.length - a.value.length);
 }
 
+const PREFIX = 8;
+const hash = (t: string, i: number) =>
+  (Math.imul(t.charCodeAt(i) ^ Math.imul(t.charCodeAt(i + 1), 0x9e35), 0x85eb) ^ Math.imul(t.charCodeAt(i + 2) ^ Math.imul(t.charCodeAt(i + 3), 0xc2b3), 0x27d5)) & 0x3ffff;
+
+/**
+ * Finds the few values worth searching for in a text. One pass looks up the first 8 characters at every position, so the cost hardly
+ * depends on how many secrets are known. Without it, hundreds of values in several encodings could take longer than a hook may run,
+ * and agents let the original output through then.
+ */
+function prefixIndex(variants: readonly KnownSecret[]): (text: string) => readonly KnownSecret[] {
+  if (variants.length < 16) return () => variants;
+  const maybe = new Uint8Array(0x40000);
+  const prefixes = new Set<string>();
+  for (const { value } of variants) {
+    if (value.length < PREFIX) return () => variants;
+    prefixes.add(value.slice(0, PREFIX));
+    maybe[hash(value, 0)] = 1;
+  }
+  return (text) => {
+    const found = new Set<string>();
+    for (let i = 0; i <= text.length - PREFIX; i++) {
+      if (!maybe[hash(text, i)]) continue;
+      const prefix = text.slice(i, i + PREFIX);
+      if (prefixes.has(prefix)) found.add(prefix);
+    }
+    return found.size ? variants.filter(({ value }) => found.has(value.slice(0, PREFIX))) : [];
+  };
+}
+
 export function createRedactor(known: readonly KnownSecret[], rules: readonly Rule[] = RULES): Redactor {
   const variants = knownForms(known);
-  // A single negative check avoids rescanning a large, clean log once per encoding.
-  // Bound regex compilation and only use literal prefixes, never user regex syntax.
-  const prefixes = variants.length >= 16 && variants.length <= 2048
-    ? [...new Set(variants.map(({ value }) => value.slice(0, 8).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))]
-    : [];
-  const possible = prefixes.length ? new RegExp(prefixes.join('|')) : undefined;
+  const candidates = prefixIndex(variants);
   return {
     string(text, hits) {
       let out = text;
       // Exact known values and their encoded forms first, longest first.
-      for (const k of possible && !possible.test(text) ? [] : variants) {
+      for (const k of candidates(text)) {
         if (!out.includes(k.value)) continue;
         const parts = out.split(k.value);
         bump(hits, `env:${k.name}`, parts.length - 1);

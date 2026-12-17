@@ -7,7 +7,8 @@
  *
  * Everything happens in a new temporary folder with its own home, so your own agent settings are not read or changed.
  * The mock asks for one tool call, records every request, then ends the turn. Each case runs without and with hushout: a
- * protected case only counts if the same case leaks without it.
+ * protected case only counts if the same case leaks without it, and if there is proof that the agent did its work: it ended normally and
+ * sent the marker, or hushout's message shows that the prompt was blocked. Anything else is inconclusive, and the script fails.
  *
  * Codex runs hooks only after a person trusts them in /hooks, so this script never tests them. It covers the two ways that need no
  * hook: `hushout redact` before the prompt and `hushout exec` around a command.
@@ -74,26 +75,28 @@ function openai(body, step, res) {
 /** Start the mock, run the agent, return everything the agent sent to the model. */
 async function observe(step, start) {
   const sent = [];
+  let requests = 0;
   const server = createServer(async (req, res) => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
+    if (req.method === 'POST') sent.push(raw); // every body, also of requests the mock doesn't answer
     const model = req.url.includes('/v1/messages') && !req.url.includes('count_tokens') ? anthropic : req.url.endsWith('/responses') ? openai : undefined;
     if (req.method !== 'POST' || !model) { res.writeHead(404, { 'content-type': 'application/json' }); return res.end('{}'); }
     const body = JSON.parse(raw);
-    sent.push(model === anthropic ? { system: body.system, messages: body.messages } : body.input);
+    requests++;
     model(body, step, res);
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {
     const { file, args, env, input } = start('http://127.0.0.1:' + server.address().port);
-    const child = spawn(file, args, { cwd: project, env, stdio: ['pipe', 'pipe', 'pipe'], shell: WIN && /\.cmd$/i.test(file), timeout: 120_000 });
+    const child = spawn(...(/\.mjs$/.test(file) ? [process.execPath, [file, ...args]] : [file, args]), { cwd: project, env, stdio: ['pipe', 'pipe', 'pipe'], shell: WIN && /\.cmd$/i.test(file), timeout: 120_000 });
     let log = '';
     for (const s of [child.stdout, child.stderr]) s.on('data', (d) => (log += d));
     child.stdin.on('error', () => {});
     child.stdin.end(input ?? '');
     const [status] = await once(child, 'close');
-    return { status, requests: sent.length, text: JSON.stringify(sent), log };
+    return { status, requests, text: sent.join('\n'), log };
   } finally {
     server.closeAllConnections();
     server.close();
@@ -102,15 +105,19 @@ async function observe(step, start) {
 
 const files = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && /\.jsonl?$/.test(f.name))
   .map((f) => { try { return readFileSync(join(f.parentPath, f.name), 'utf8'); } catch { return ''; } }).join('\n');
-const hushout = (env, ...args) => { const r = spawnSync(process.execPath, [CLI, ...args], { cwd: project, env, encoding: 'utf8' }); if (r.status !== 0) throw new Error(`hushout ${args[0]}: ${r.stderr || r.stdout}`); return r.stdout; };
-const version = (exe) => (spawnSync(exe, ['--version'], { encoding: 'utf8', shell: WIN && /\.cmd$/i.test(exe), env: makeHome('version-' + random(6)) }).stdout ?? '').trim().split('\n')[0];
+const hushout = (options, ...args) => { const r = spawnSync(process.execPath, [CLI, ...args], { cwd: project, ...options, encoding: 'utf8' }); if (r.status !== 0) throw new Error(`hushout ${args[0]}: ${r.stderr || r.stdout}`); return r.stdout; };
+const version = (exe) => (spawnSync(...(/\.mjs$/.test(exe) ? [process.execPath, [exe, '--version']] : [exe, ['--version']]), { encoding: 'utf8', shell: WIN && /\.cmd$/i.test(exe), env: makeHome('version-' + random(6)) }).stdout ?? '').trim().split('\n')[0];
 
 const rows = [];
-/** `expected`: what hushout promises here: 'protected', or 'gap' for a documented limitation that is recorded, not judged. */
+/** `expected`: 'protected', 'blocked' (a prompt that must not be sent), or 'gap' for a documented limitation that is recorded, not judged. */
 function judge(agent, name, expected, without, withIt, local) {
   const seen = leaks(without.text), after = leaks(withIt.text);
-  const result = seen === 0 ? 'inconclusive' : expected === 'gap' ? (after ? 'gap' : 'protected') : after === 0 ? 'protected' : 'LEAK';
-  rows.push({ agent, name, without: `${seen} of 2`, with: `${after} of 2`, marker: withIt.text.includes('[REDACTED:'), requests: `${without.requests}/${withIt.requests}`, local, result });
+  const marker = withIt.text.includes('[REDACTED:env:');
+  const worked = withIt.status === 0 && withIt.requests >= without.requests && marker;
+  const blocked = withIt.requests === 0 && /this prompt was NOT sent/.test(withIt.log + local.text);
+  const proven = seen > 0 && without.status === 0 && (after > 0 || (expected === 'blocked' ? blocked : worked));
+  const result = !proven ? 'inconclusive' : after === 0 ? (expected === 'blocked' ? 'blocked' : 'protected') : expected === 'gap' ? 'gap' : 'LEAK';
+  rows.push({ agent, name, without: `${seen} of 2`, with: `${after} of 2`, marker, requests: `${without.requests}/${withIt.requests}`, local: leaks(local.text) ? 'raw value kept' : 'clean', result });
   if (result === 'inconclusive' || result === 'LEAK') console.error(`--- ${agent}, ${name}: ${result}\n${hide(without.log).slice(-1500)}\n---\n${hide(withIt.log).slice(-1500)}`);
 }
 const hide = (t) => Object.entries(SECRETS).reduce((s, [k, v]) => s.replaceAll(v, `<${k}>`), t);
@@ -130,14 +137,14 @@ async function claude(exe) {
     ['hex output of a known value', 'protected', bash(hex), 'Show the value.'],
     ['command fails', 'gap', bash('cat .env; exit 3'), 'Which port does this project use?'],
     ['failing command through hushout exec', 'protected', [bash('cat .env; exit 3'), bash(`node "${CLI.replaceAll('\\', '/')}" exec -- bash -c "cat .env; exit 3"`)], 'Which port does this project use?'],
-    ['secret typed into the prompt', 'protected', undefined, `Use ${SECRETS.STRIPE_SECRET_KEY} for the test.`],
-    ['.env attached with @', 'protected', undefined, 'Which port is in @.env ?'],
+    ['secret typed into the prompt', 'blocked', undefined, `Use ${SECRETS.STRIPE_SECRET_KEY} for the test.`],
+    ['.env attached with @', 'blocked', undefined, 'Which port is in @.env ?'],
   ]) {
     const plain = makeHome('c-' + rows.length + '-off'), safe = makeHome('c-' + rows.length + '-on');
-    hushout(safe, 'install');
+    hushout({ env: safe }, 'install');
     const [a, b] = Array.isArray(step) ? step : [step, step];
     const off = await run(plain, a, prompt), on = await run(safe, b, prompt);
-    judge(label, name, expected, off, on, leaks(files(safe.HOME)) ? 'raw value kept' : 'clean');
+    judge(label, name, expected, off, on, { text: files(safe.HOME) });
   }
 }
 
@@ -165,8 +172,8 @@ async function codex(exe) {
   ]) {
     const plain = makeHome('x-' + rows.length + '-off'), safe = makeHome('x-' + rows.length + '-on');
     const off = await run(plain, step, input);
-    const on = await run(safe, withStep, step ? input : spawnSync(process.execPath, [CLI, 'redact'], { cwd: project, env: safe, input, encoding: 'utf8' }).stdout);
-    judge(label, name, 'protected', off, on, leaks(files(safe.HOME)) ? 'raw value kept' : 'clean');
+    const on = await run(safe, withStep, step ? input : hushout({ env: safe, input }, 'redact'));
+    judge(label, name, 'protected', off, on, { text: files(safe.HOME) });
   }
 }
 

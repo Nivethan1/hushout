@@ -13,18 +13,18 @@ testing and maintenance, and so do Windows, macOS and Linux.
 | **Simulated** | Only hook payloads were tested, without the agent |
 | **None** | Not tested |
 
-An agent is called **Supported** when successful and failed tool calls, prompts, file writes, install, upgrade and uninstall are each
-covered or documented as a gap, with mock or live evidence on Windows, macOS and Linux and at least one live session. Until then it is
-**Experimental**.
+An agent is called **Supported** when successful tool calls, failed tool calls and prompts are each covered or documented as a gap, with
+mock or live evidence on Windows, macOS and Linux, and at least one live session. File writes, install and uninstall need at least
+simulated evidence on all three. Until then it is **Experimental**.
 
 ## Matrix (2026-12-17)
 
 | Agent | Status | Windows | macOS | Linux |
 |---|---|---|---|---|
-| Claude Code 2.1.351 | **Supported** | Live, Mock | Mock | Mock |
+| Claude Code 2.1.351 | **Supported** | Mock, Live (2.1.348) | Mock | Mock |
 | OpenAI Codex 0.177.4, automatic hooks | Experimental | Mock | Simulated | Simulated |
 | OpenAI Codex 0.177.4, `hushout redact` before a prompt | Experimental | Mock | Mock | Mock |
-| OpenAI Codex 0.177.4, `hushout exec` around a command | Experimental | Mock | Mock | Mock |
+| OpenAI Codex 0.177.4, `hushout exec` around a command | Experimental | Mock (by hand) | Mock | Mock |
 | GitHub Copilot CLI 1.0.127 | Experimental | Mock | Simulated | Simulated |
 | OpenCode 2.5.1 | Experimental | Mock | Simulated | Simulated |
 | Gemini CLI, Antigravity CLI | Researching | None | None | None |
@@ -48,6 +48,20 @@ The unit tests run on all three systems with Node 22, 24 and 26. The mock runs o
 
 Codex runs hooks only after you trust them in `/hooks`. CI can't do that, and hushout doesn't work around it, so automatic Codex hooks on
 macOS and Linux need a person: [try it](try-other-agents.md). Per-agent details: [agent-adapters.md](agent-adapters.md).
+
+## Testing requirements
+
+Every change to the engine is checked against all adapters. Besides leaks, the tests must cover harmless text, because a false positive can
+stop a prompt or a result:
+
+- Code references after a credential name, such as a configuration path or a source file. One blocked a real message on 2026-12-17: it
+  came from a subagent, and Claude Code passes those through the prompt hook too. Fixed, with regression tests for Claude Code's and
+  Codex's paths.
+- Values that only resemble code references, and values known from `.env`, must still be redacted.
+- Paging cursors, placeholders, and field names that equal a weak known value.
+- A live check counts as protected only with proof that the agent did its work, not just because no secret was sent.
+
+Test data is always synthetic.
 
 ## Where this is going
 

@@ -91,9 +91,19 @@ interface CopilotConfig {
   [k: string]: unknown;
 }
 
+/** Node's JSON errors quote the input, which may contain a credential. */
+function readHooks(file: string): unknown {
+  const text = readFileSync(file, 'utf8');
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${file} is not valid JSON; not modifying it.`);
+  }
+}
+
 /** A Copilot hooks file with hushout's entries removed. */
 function withoutOurs(file: string): CopilotConfig {
-  const config = JSON.parse(readFileSync(file, 'utf8')) as CopilotConfig;
+  const config = readHooks(file) as CopilotConfig;
   const kept = Object.entries(config.hooks).map(([event, list]) => [event, list.filter((h) => !isHushoutCommand(h?.command))] as const);
   return { ...config, hooks: Object.fromEntries(kept.filter(([, list]) => list.length > 0)) };
 }
@@ -116,7 +126,7 @@ export function uninstallAgent(adapter: AgentInfo, file: string): number {
 /** hushout's commands per event in a hooks file, whatever nesting the agent uses. */
 function registered(file: string, expected?: HookSetup, invalid?: string[]): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  const hooks = JSON.parse(readFileSync(file, 'utf8'))?.hooks ?? {};
+  const hooks = (readHooks(file) as Partial<CopilotConfig> | null)?.hooks ?? {};
   const commands = (v: unknown): string[] =>
     Array.isArray(v)
       ? v.flatMap(commands)

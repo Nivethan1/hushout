@@ -10,15 +10,19 @@ Found in a second, independent session with GPT-6.3 Astra (in OpenAI Codex), rep
 - Known values are also recognised in **hexadecimal**, in form encoding, with lowercase percent escapes, and in base64 of the value
   plus a line ending (`echo "$KEY" | base64`).
 - A broken Unicode character in one secret no longer switches off prompt scanning for all others.
-- **Codex (experimental):** opaque values under names such as `access_token` in structured tool results are redacted, results with a
-  secret as a field name are withheld, and so are results nested too deeply to check.
+- **Codex (experimental):** opaque values under names such as `access_token` in structured tool results are redacted, and so are
+  secrets used as field names. Results nested too deeply to check are withheld.
 - **Codex:** removing a marker in one place no longer lets a patch add one elsewhere.
 - Error messages about an invalid settings file no longer quote the file, which could contain a secret.
 
 ### Changed
 - `hushout doctor --agent codex` checks matcher, hook type, timeout and duplicates of the registered hooks, tests prompt blocking and the
   patch guard, and says so when prompt scanning is off.
-- Large outputs are scanned faster when many secrets are known.
+- Scanning time hardly depends on the number of known secrets any more: 2,000 values in a 4 MB output took 0.3 s instead of 3.6 s.
+
+### Fixed
+- Code references after a credential name, such as `config.db1.password` or `src/auth2/keys.ts`, are no longer taken for credentials. One
+  blocked a harmless prompt. Values known from `.env` are still redacted whatever they look like.
 
 ### Added
 - `scripts/live-agents.mjs` and a CI workflow: real Claude Code and Codex on Windows, macOS and Linux against a local mock model.

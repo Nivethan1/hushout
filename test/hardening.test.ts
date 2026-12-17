@@ -29,11 +29,66 @@ it('Codex checks opaque credential fields in structured responses without hiding
   assert.equal(codex({ nextPageToken: cursor, public_id: FAKE.custom, password: '$PASSWORD' }), undefined);
 });
 
-it('Codex withholds results with credential keys, even when two keys would redact to the same name', () => {
+it('Codex redacts credential keys and keeps both entries when two keys redact to the same name', () => {
   const result = codex({ [FAKE.github]: 'one', [FAKE.github + 'A']: 'two' });
   assert.equal(result?.decision, 'block');
   assert.ok(!JSON.stringify(result).includes(FAKE.github));
-  assert.match(result.reason, /withheld/);
+  assert.match(result.reason, /"\[REDACTED:github-token\]":"one"/);
+  assert.match(result.reason, /"\[REDACTED:github-token\]#\d+":"two"/);
+});
+
+it('a field name equal to a weak known value does not cost the rest of a Codex result', () => {
+  const tool_response = { services: { postgres: { status: 'healthy' }, web: { port: 80 } } };
+  const result = runHook({ ...PAYLOADS.codex('', cwd), tool_name: 'mcp__lab__read', tool_response }, { DB_PASSWORD: 'postgres' }, home, 'codex').output as { reason: string };
+  assert.ok(!result.reason.includes('postgres'));
+  assert.ok(result.reason.includes('healthy') && result.reason.includes('"port":80'));
+});
+
+// A report that only named where credentials come from was blocked as a prompt (2026-12-17). All of it is synthetic.
+const references = ['config.db1.password', 'settings.auth2.api_key', 'process.env.DB1_PASSWORD'.replace('DB1_', 'db1.'), 'src/auth1/keys.ts', './lib/oauth2/token.test.ts', 'docs/step2/setup.md'];
+it('code references after a credential name are not credentials', () => {
+  const r = createRedactor([]);
+  for (const ref of references) {
+    for (const text of [`password: ${ref}`, `api_key=${ref}`, `{"password":"${ref}"}`]) {
+      assert.equal(r.string(text, new Map()), text);
+      assert.equal(runHook(PAYLOADS.codexPrompt(text, cwd), {}, home, 'codex').output, undefined);
+    }
+    assert.equal(codex({ password: ref, api_key: ref }), undefined);
+  }
+});
+
+it('values that only resemble code references are still redacted', () => {
+  const r = createRedactor([]);
+  for (const v of ['Summer.2026.password', 'correct.horse2.battery', 'config.Zx81kQ0pLmN4.password', 'config.db1.hunter22x', 'aB3/xY9kQ2/mN4pL.ts', 'src/Zx81kQ0pLmN/keys.ts', 'src/auth1/keys', FAKE.custom]) {
+    assert.ok(!r.string(`password=${v}`, new Map()).includes(v), v);
+  }
+  // A value known from the environment is redacted whatever it looks like.
+  assert.ok(!createRedactor([{ name: 'X_SECRET', value: references[0]! }]).string(`password: ${references[0]}`, new Map()).includes(references[0]!));
+});
+
+it('finds every form among thousands of known values, and stays fast', () => {
+  const many = Array.from({ length: 5000 }, (_, i) => ({ name: 'S' + i, value: 'v' + (i * 7919).toString(36).padStart(5, '0') + 'Qz-9' + i }));
+  const r = createRedactor(many);
+  for (const form of knownForms([many[0]!, many[2500]!, many[4999]!])) {
+    assert.ok(!r.string('x ' + form.value + ' y', new Map()).includes(form.value));
+  }
+  const log = 'GET /api/v1/items status=200 ms=12\n'.repeat(30_000);
+  const start = performance.now();
+  assert.equal(r.string(log, new Map()), log);
+  assert.ok(performance.now() - start < 3000);
+});
+
+it('Copilot errors about an invalid hooks file do not quote it', () => {
+  const dir = join(home, 'copilot', '.github', 'hooks');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'hushout.json'), FAKE.custom);
+  for (const command of ['install', 'uninstall']) {
+    const result = spawnSync(process.execPath, [cli, command, '--agent', 'copilot', '--project'], {
+      cwd: join(home, 'copilot'), env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.ok(!(result.stdout + result.stderr).includes(FAKE.custom));
+    assert.match(result.stderr, /not valid JSON/);
+  }
 });
 
 it('Codex can withhold excessively deep output without traversing it twice', () => {

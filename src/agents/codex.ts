@@ -9,8 +9,9 @@
  * - A hook that crashes or times out lets the original output through.
  */
 import { join } from 'node:path';
-import type { Hits, Redactor } from '../redact.js';
+import { mapFields, type Hits, type Redactor } from '../redact.js';
 import { markers } from '../markers.js';
+import { isCodeReference } from '../rules.js';
 import type { AgentAdapter, AgentEvent } from './adapter.js';
 import { isRecord } from './identify.js';
 
@@ -39,29 +40,25 @@ const OPAQUE_VALUE = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_+.~\/=-]{12,}$/;
 
 /**
  * A Codex replacement is plain feedback text. Scan while rendering the JSON, including
- * keys and image-labelled strings. Never rename fields or combine colliding map entries.
+ * keys and image-labelled strings. Two keys that redact to the same marker stay separate entries.
  * The caller withholds the result on serialization failure (including excessive depth).
  */
 export function redactCodexOutput(output: unknown, r: Redactor, hits: Hits): string {
   if (typeof output === 'string') return r.string(output, hits);
-  const keyHits: Hits = new Map();
   const depths = new WeakMap<object, number>();
-  const rendered = JSON.stringify(output, function (key, value: unknown) {
+  return JSON.stringify(output, function (key, value: unknown) {
     if (value && typeof value === 'object') {
       const depth = (depths.get(this) ?? 0) + 1;
       if (depth > 128) throw new Error('structured response too deep');
-      depths.set(value, depth);
+      const safe = Array.isArray(value) ? value : mapFields(value as Record<string, unknown>, (k) => r.string(k, hits), (_, v) => v);
+      depths.set(safe, depth);
+      return safe;
     }
-    if (key && !Array.isArray(this)) r.string(key, keyHits);
     if (typeof value !== 'string') return value;
-    if (!CREDENTIAL_FIELD.test(key) || !OPAQUE_VALUE.test(value)) return r.string(value, hits);
+    if (!CREDENTIAL_FIELD.test(key) || !OPAQUE_VALUE.test(value) || isCodeReference(value)) return r.string(value, hits);
     hits.set('credential-field', (hits.get('credential-field') ?? 0) + 1);
     return '[REDACTED:credential-field]';
   });
-  if (!keyHits.size) return rendered;
-  for (const [id, n] of keyHits) hits.set(id, (hits.get(id) ?? 0) + n);
-  const markers = [...keyHits.keys()].map((id) => '[REDACTED:' + id + ']').join(' ');
-  return '[hushout: output withheld because a field name contains a credential] ' + markers;
 }
 
 function parse(p: Record<string, unknown>): AgentEvent {
