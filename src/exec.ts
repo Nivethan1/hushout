@@ -12,9 +12,9 @@
  * If redaction fails, the rest of that stream is withheld. If a secrets file exists but can't be read, hushout says so and goes on.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { lstatSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readSync } from 'node:fs';
 import { constants } from 'node:os';
-import { delimiter, extname, isAbsolute, join, resolve, win32 } from 'node:path';
+import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { Readable, Writable } from 'node:stream';
 import { createRedactor, summarize, type Hits } from './redact.js';
@@ -23,11 +23,72 @@ import { StreamRedactor } from './stream.js';
 
 const IDLE_MS = 1000;
 
+const MSYS_DLL = /^(?:msys-2\.0|cygwin1)\.dll$/i;
+/** Git Bash keeps 8186 characters of an argument and drops the rest without a word. Cygwin's limit was not measured. */
+const MSYS_MAX_ARG = 8000;
+
+/** Names of the DLLs a Windows program imports, read from its import table. Empty if the file is not a program or can't be read. */
+export function importedDlls(file: string): string[] {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, 'r');
+    const read = (pos: number, len: number) => {
+      const b = Buffer.alloc(len);
+      return b.subarray(0, readSync(fd!, b, 0, len, pos));
+    };
+    const dos = read(0, 64);
+    if (dos.length < 64 || dos.toString('latin1', 0, 2) !== 'MZ') return [];
+    const pe = dos.readUInt32LE(0x3c);
+    const head = read(pe, 24 + 240);
+    if (head.length < 24 + 112 || head.toString('latin1', 0, 4) !== 'PE\0\0') return [];
+    const sections = head.readUInt16LE(6);
+    const optional = head.readUInt16LE(20);
+    const magic = head.readUInt16LE(24);
+    const dir = 24 + (magic === 0x20b ? 112 : 96) + 8; // data directory 1: imports
+    if (dir + 4 > head.length || sections > 96) return [];
+    const importRva = head.readUInt32LE(dir);
+    const table = read(pe + 24 + optional, sections * 40);
+    const offset = (rva: number) => {
+      for (let i = 0; i + 40 <= table.length; i += 40) {
+        const [size, va, raw] = [Math.max(table.readUInt32LE(i + 8), table.readUInt32LE(i + 16)), table.readUInt32LE(i + 12), table.readUInt32LE(i + 20)];
+        if (rva >= va && rva < va + size) return raw + rva - va;
+      }
+      return -1;
+    };
+    const names: string[] = [];
+    for (let at = offset(importRva), n = 0; importRva && at >= 0 && n < 256; at += 20, n++) {
+      const entry = read(at, 20);
+      if (entry.length < 20 || entry.every((b) => b === 0)) break;
+      const name = offset(entry.readUInt32LE(12));
+      if (name >= 0) names.push(read(name, 256).toString('latin1').split('\0')[0]!);
+    }
+    return names;
+  } catch {
+    return [];
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/**
+ * Programs of Git Bash, MSYS2 and Cygwin read their command line by their own rules, not the ones Node quotes for: they halve pairs of
+ * backslashes, drop single quotes and expand wildcards in unquoted words. `bash -c "\\$(x)"` would then run `$(x)`, a different command
+ * from the one the agent's permission rules approved. They link the MSYS or Cygwin runtime; Git's bin\bash.exe and bin\sh.exe pass their
+ * command line on to one.
+ */
+export function isMsysProgram(file: string): boolean {
+  if (/^(?:bash|sh)\.exe$/i.test(basename(file)) && existsSync(join(dirname(file), '..', 'usr', 'bin', 'msys-2.0.dll'))) return true;
+  return importedDlls(file).some((name) => MSYS_DLL.test(name));
+}
+
+/** One argument as MSYS and Cygwin read it back exactly: in double quotes, with backslashes and quotes escaped. */
+export const msysQuote = (arg: string) => '"' + arg.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+
 /**
  * Windows only starts .exe files directly; npm, npx and most tools are .cmd files, which need cmd.exe. Looks only in PATH, never in the
  * current folder, so a file in a repository can't stand in for a tool.
  */
-export function windowsCommand(command: string, args: readonly string[], env: NodeJS.ProcessEnv): { file: string; args: string[]; verbatim: boolean } {
+export function windowsCommand(command: string, args: readonly string[], env: NodeJS.ProcessEnv, msys = isMsysProgram): { file: string; args: string[]; verbatim: boolean; argv0?: string } {
   const isFile = (p: string) => {
     try {
       return !lstatSync(p).isDirectory(); // lstat: Store apps (winget, python) are links that stat can't follow
@@ -41,7 +102,16 @@ export function windowsCommand(command: string, args: readonly string[], env: No
   const bases = /[\\/]/.test(command) ? [resolve(command)] : path.split(delimiter).filter(isAbsolute).map((dir) => join(dir, command));
   const file = bases.flatMap(withExt).find(isFile);
   if (!file) throw new Error(`command not found: ${command}`);
-  if (!/\.(cmd|bat)$/i.test(file)) return { file, args: [...args], verbatim: false };
+  if (!/\.(cmd|bat)$/i.test(file)) {
+    if (!msys(file)) return { file, args: [...args], verbatim: false };
+    // Refuse rather than run something other than what was written.
+    const runtime = Object.entries(env).find(([k, v]) => /^(?:MSYS|CYGWIN)$/i.test(k) && /(?:^|\s)noglob\b/i.test(v ?? ''));
+    if (runtime) throw new Error(`${runtime[0]} contains noglob, which changes how ${basename(file)} reads its arguments. Remove it, or run the command without hushout exec.`);
+    if (args.some((a) => a.length > MSYS_MAX_ARG)) {
+      throw new Error(`an argument is longer than ${MSYS_MAX_ARG} characters, and ${basename(file)} would cut it short. Put it in a file instead.`);
+    }
+    return { file, args: [args.map(msysQuote).join(' ')], verbatim: true, argv0: msysQuote(file) };
+  }
   // cmd.exe expands and splits these even inside quotes, so there is no safe way to pass them on.
   const unsafe = [file, ...args].find((a) => /["%!^&|<>\r\n]/.test(a));
   if (unsafe !== undefined) {
@@ -97,7 +167,7 @@ export async function execRedacted(command: string, args: readonly string[], env
       void process.stderr.write(`hushout: warning: can't read ${path}, so its values are only redacted if their format is known.\n`);
     known = collectKnownSecrets({ cwd: process.cwd(), env, onUnreadable });
     const run = process.platform === 'win32' ? windowsCommand(command, args, env) : { file: command, args: [...args], verbatim: false };
-    child = spawn(run.file, run.args, { stdio: ['inherit', 'pipe', 'pipe'], env, windowsVerbatimArguments: run.verbatim });
+    child = spawn(run.file, run.args, { stdio: ['inherit', 'pipe', 'pipe'], env, windowsVerbatimArguments: run.verbatim, ...(run.argv0 && { argv0: run.argv0 }) });
     // Ctrl-C in a terminal reaches the command directly; anything sent only to hushout is passed on.
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
       process.on(signal, () => {

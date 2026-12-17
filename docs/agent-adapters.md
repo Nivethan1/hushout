@@ -70,6 +70,11 @@ Complete lines are passed on at once and finished words after a one-second pause
   contains brackets, commas or semicolons, may not be recognised.
 - On Windows, stopping hushout itself can leave a program started through a `.cmd` file running.
 - On Windows, arguments for `.cmd` tools may not contain `" % ! ^ & | < >`; hushout refuses to run them.
+- On Windows, Git Bash, MSYS2 and Cygwin programs (recognised by the runtime they load, and Git's `bin\bash.exe` and `bin\sh.exe`) get
+  their arguments exactly as written. hushout refuses to run them with an argument over 8,000 characters, which Git Bash would cut short,
+  or while `MSYS` or `CYGWIN` contains `noglob`. Shims that only pass their arguments on to such a program (Scoop, Chocolatey, `.cmd`
+  wrappers) are not recognised; start the real program instead. Started from Git Bash, path-like arguments such as `/usr/bin` are
+  converted by Git Bash before hushout sees them, as for any Windows program; `MSYS_NO_PATHCONV=1` turns that off.
 
 ### Why hushout doesn't wrap commands by itself
 
