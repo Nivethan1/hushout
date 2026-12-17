@@ -144,7 +144,7 @@ function registered(file: string, expected?: HookSetup, invalid?: string[]): Map
       const valid = spec && Array.isArray(groups) && groups.some((group) =>
         isRecord(group) && group['matcher'] === spec.matcher && Array.isArray(group['hooks']) &&
         group['hooks'].some((h: unknown) => isRecord(h) && h['type'] === 'command' &&
-          h['timeout'] === spec.timeout && isHushoutCommand(h['command'])));
+          h['timeout'] === spec.timeout && (h['async'] === undefined || h['async'] === false) && isHushoutCommand(h['command'])));
       if (!valid || found.length !== 1) invalid.push(spec ? event : 'unexpected event');
     }
   }
@@ -257,7 +257,7 @@ export async function runAgentDoctor(adapter: AgentInfo, ctx: SetupContext, cli:
     if (missing.length || invalid.length) {
       const issues = [missing.length && 'missing ' + missing.join(', '), invalid.length && 'unexpected registration for ' + invalid.join(', ')];
       checks.push({ level: 'fail', message: file + ': ' + issues.filter(Boolean).join('; ') +
-        '. Check matchers, hook type, duplicates and timeouts. Run hushout install --agent ' + adapter.agent + ' again' });
+        '. Check matchers, hook type, async, duplicates and timeouts. Run hushout install --agent ' + adapter.agent + ' again' });
     } else if (!stale) {
       checks.push({ level: 'ok', message: file + ': hooks installed (' + Object.keys(adapter.setup.events).join(', ') + ')' });
     }

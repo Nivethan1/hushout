@@ -22,6 +22,7 @@ simulated evidence on all three. Until then it is **Experimental**.
 | Agent | Status | Windows | macOS | Linux |
 |---|---|---|---|---|
 | Claude Code 2.1.351 | **Supported** | Mock, Live (2.1.348) | Mock | Mock |
+| [OpenAI Codex 0.178.0](codex.md), trusted hooks and explicit filtering | Experimental | Mock | None | None |
 | OpenAI Codex 0.177.4, automatic hooks | Experimental | Mock | Simulated | Simulated |
 | OpenAI Codex 0.177.4, `hushout redact` before a prompt | Experimental | Mock | Mock | Mock |
 | OpenAI Codex 0.177.4, `hushout exec` around a command | Experimental | Mock (by hand) | Mock | Mock |
@@ -48,6 +49,10 @@ The unit tests run on all three systems with Node 22, 24 and 26. The mock runs o
 
 Codex runs hooks only after you trust them in `/hooks`. CI can't do that, and hushout doesn't work around it, so automatic Codex hooks on
 macOS and Linux need a person: [try it](try-other-agents.md). Per-agent details: [agent-adapters.md](agent-adapters.md).
+
+The [Codex 0.178.0 verification guide](codex.md) separates requests, local records and approval behaviour.
+On Windows, trusted hooks missed partial output and MCP errors. For jobs that can yield, use an explicitly
+reviewed wrapper from the start. Filter MCP results inside the server if you control it.
 
 ## Testing requirements
 

@@ -5,13 +5,12 @@
  *   `updatedToolOutput` is ignored, and including it makes Codex ignore the block too, so never send both.
  * - Codex treats the replacement as a tool error and drops the exit status, which is not in the payload either. In "code mode" the
  *   tool call throws, which ends the model's script. `replaceOutput` therefore says that the command did run.
- * - Output a command prints while it is still running (after about 10 s) reaches the model WITHOUT any hook.
+ * - Output a command prints while it is still running (including an early yield) reaches the model WITHOUT any hook.
  * - A hook that crashes or times out lets the original output through.
  */
 import { join } from 'node:path';
-import { mapFields, type Hits, type Redactor } from '../redact.js';
+import { redactStructuredOutput } from '../mcp.js';
 import { markers } from '../markers.js';
-import { isCodeReference } from '../rules.js';
 import type { AgentAdapter, AgentEvent } from './adapter.js';
 import { isRecord } from './identify.js';
 
@@ -34,32 +33,7 @@ export function patchMarkers(patch: string): number {
   return added;
 }
 
-// Only explicit credential names. Leave paging tokens, identifiers and code references alone.
-const CREDENTIAL_FIELD = /^(?:access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|client[_-]?secret|password|passwd|aws[_-]?secret[_-]?access[_-]?key)$/i;
-const OPAQUE_VALUE = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_+.~\/=-]{12,}$/;
-
-/**
- * A Codex replacement is plain feedback text. Scan while rendering the JSON, including
- * keys and image-labelled strings. Two keys that redact to the same marker stay separate entries.
- * The caller withholds the result on serialization failure (including excessive depth).
- */
-export function redactCodexOutput(output: unknown, r: Redactor, hits: Hits): string {
-  if (typeof output === 'string') return r.string(output, hits);
-  const depths = new WeakMap<object, number>();
-  return JSON.stringify(output, function (key, value: unknown) {
-    if (value && typeof value === 'object') {
-      const depth = (depths.get(this) ?? 0) + 1;
-      if (depth > 128) throw new Error('structured response too deep');
-      const safe = Array.isArray(value) ? value : mapFields(value as Record<string, unknown>, (k) => r.string(k, hits), (_, v) => v);
-      depths.set(safe, depth);
-      return safe;
-    }
-    if (typeof value !== 'string') return value;
-    if (!CREDENTIAL_FIELD.test(key) || !OPAQUE_VALUE.test(value) || isCodeReference(value)) return r.string(value, hits);
-    hits.set('credential-field', (hits.get('credential-field') ?? 0) + 1);
-    return '[REDACTED:credential-field]';
-  });
-}
+export const redactCodexOutput = redactStructuredOutput;
 
 function parse(p: Record<string, unknown>): AgentEvent {
   const tool = typeof p['tool_name'] === 'string' ? p['tool_name'] : 'tool';
@@ -104,10 +78,11 @@ export const codex: AgentAdapter = {
     }),
   },
   capabilities: [
-    { what: 'output of successful commands', covered: 'yes', note: 'Codex shows it to the model as a hook error without the exit status' },
-    { what: 'output of failed commands', covered: 'yes' },
-    { what: 'output of commands still running after about 10 s', covered: 'no', note: 'Codex runs no hook for partial output; start such commands with `hushout exec -- <command>`' },
-    { what: 'local transcripts and history', covered: 'no', note: 'raw values may remain on disk' },
+    { what: 'completed command output (success)', covered: 'yes', note: 'Codex shows it to the model as a hook error without the exit status' },
+    { what: 'completed command output (failure)', covered: 'yes' },
+    { what: 'partial output, interactive polling and background commands', covered: 'no', note: 'Codex runs no hook for partial output; start such commands with `hushout exec -- <command>`' },
+    { what: 'local transcripts and history', covered: 'no', note: 'raw values may remain in rollouts and SQLite. Run hushout scan --agent codex. For one-off jobs consider codex exec --ephemeral' },
+    { what: 'MCP tool results', covered: 'partly', note: 'Codex 0.178.0 exposed MCP errors (isError). Filter text results on the server with hushout redact --mcp-result' },
     { what: 'writing [REDACTED:...] markers into files', covered: 'partly', note: 'apply_patch only, not shell commands' },
     { what: 'if the hook crashes or times out', covered: 'no', note: 'Codex lets the original output through' },
   ],
