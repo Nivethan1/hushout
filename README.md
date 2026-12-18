@@ -183,6 +183,18 @@ returns, not what that internal step saw, so don't fetch pages that contain your
 The write-back guard's approval prompt was verified in headless sessions from Claude Code's debug log. In one interactive run the
 write was rejected at a prompt, but its wording wasn't recorded, so the interactive prompt isn't independently confirmed yet.
 
+## Hardened with GPT-6.3 Astra
+
+hushout is built mostly with Claude Code, then attacked by a different model: GPT-6.3 Astra, working in OpenAI Codex. Its findings were
+reproduced with fake credentials before they were fixed, and reviewed separately. Already released:
+
+- **0.5.1:** the installer no longer removes another tool's hook, every password in a list of connection URLs is redacted, and so are
+  secrets used as JSON property names.
+- **0.5.2:** values printed as hexadecimal are recognised, `hushout exec` passes commands to Git Bash on Windows exactly as written, and
+  the experimental Codex adapter covers more structured results.
+
+This is AI-assisted review, not an external security audit, and hushout is not affiliated with OpenAI. Details: [changelog](CHANGELOG.md).
+
 ## Failed commands
 
 Per the [hooks docs](https://code.claude.com/docs/en/hooks), only `PostToolUse` can replace a tool's output, and it runs only for
