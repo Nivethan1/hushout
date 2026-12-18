@@ -239,14 +239,14 @@ memory for the duration of one hook call, and never writes, logs or prints them.
 
 ## Other coding agents
 
-hushout supports **Claude Code only** today. The goal is credential protection for AI coding agents in general, independent of any one
+**Claude Code is the only Supported agent today.** OpenAI Codex, GitHub Copilot CLI and OpenCode have experimental adapters. The goal is credential protection for AI coding agents in general, independent of any one
 provider: one shared redaction engine with a small adapter per agent. What was tested where: [compatibility](docs/compatibility.md). An agent counts as supported only once it is listed as **Supported** here.
 
 | Agent | Status | Can a hook replace tool output before the model sees it? |
 |---|---|---|
 | Claude Code | **Supported** | Yes, for successful tool calls (see [Failed commands](#failed-commands)) |
 | GitHub Copilot CLI | Experimental, incomplete ([#18](https://github.com/Nivethan1/hushout/issues/18)) | Yes (`postToolUse` `modifiedResult`), except for output Copilot adds by itself when a background command finishes |
-| OpenAI Codex | Experimental, incomplete | Yes: a `PostToolUse` block replaces the result with the hook's text, including for failed commands, but no hook runs for the early output of a long command |
+| OpenAI Codex | Experimental, incomplete ([docs/codex.md](docs/codex.md)) | Yes: a `PostToolUse` block replaces the result with the hook's text, including for failed commands, but no hook runs for the early output of a long command |
 | Gemini CLI, Antigravity CLI | Researching | Gemini CLI: an `AfterTool` deny with a reason replaces the result. Antigravity: `overwriteResult` |
 | OpenCode 2.x | Experimental | Yes: a plugin can rewrite tool results and model requests; the plugin API is still changing |
 | Cursor, Devin (formerly Windsurf), Kiro | Not yet | No general output replacement (Cursor: MCP tools only) |
@@ -255,12 +255,12 @@ The experimental adapters are for trying out, not for relying on: their automati
 [docs/agent-adapters.md](docs/agent-adapters.md). They need the npm install and are off until you run, for example,
 `hushout install --agent opencode`.
 
-Codex, Copilot CLI and OpenCode: observed in lab runs on Windows on 2026-12-15. The other rows are based on official documentation.
+Codex, Copilot CLI and OpenCode: observed in lab runs on Windows with the real agent CLIs and a local mock model (December 2026; dates per agent in [compatibility](docs/compatibility.md)). The other rows are based on official documentation.
 Tracking: [#17](https://github.com/Nivethan1/hushout/issues/17).
 
 > **Other agents can run hushout's Claude Code hook without being protected by it.** GitHub Copilot (CLI and VS Code), Cursor /
 > Grok Build and Devin read hooks from `.claude/settings.json`. Secrets are **not redacted** in Cursor / Grok Build and Devin, nor in
-> Copilot with hushout 0.4.1 or older. Don't rely on hushout outside Claude Code.
+> Copilot with hushout 0.4.1 or older. Don't rely on the Claude Code hook in other agents; use the experimental adapter for that agent instead.
 
 ## Help test hushout
 
