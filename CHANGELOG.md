@@ -5,7 +5,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.5.2]: 2026-12-18
+## [0.5.2]: 2026-12-17
 
 ### Security
 Found in a second, independent session with GPT-6.3 Astra (in OpenAI Codex), reproduced on 0.5.1 before the fixes went in.
