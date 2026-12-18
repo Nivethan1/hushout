@@ -7,6 +7,10 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18205/badge)](https://www.bestpractices.dev/projects/18205)
 
+[![Find hushout on Product Hunt](https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1362111&theme=light)](https://www.producthunt.com/products/hushout)
+
+Launched on Product Hunt on December 18, 2026, as part of the GPT-6.3 Astra Challenge. Feedback is welcome.
+
 hushout helps keep API keys, passwords and access tokens out of the conversation with the model. It is a free plugin for
 [Claude Code](https://code.claude.com/docs/en/hooks), with experimental adapters for OpenAI Codex, GitHub Copilot CLI and OpenCode
 ([compatibility](docs/compatibility.md); Codex users: [docs/codex.md](docs/codex.md)).
